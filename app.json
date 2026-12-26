@@ -1,0 +1,158 @@
+{
+  "expo": {
+    "name": "EthPay",
+    "slug": "ethpay",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "dev.ethpay.app",
+      "infoPlist": {
+        "CFBundleAllowMixedLocalizations": true,
+        "ITSAppUsesNonExemptEncryption": false,
+        "EthPayCloudContainer": "iCloud.dev.ethpay.app"
+      },
+      "entitlements": {
+        "com.apple.developer.icloud-container-identifiers": ["iCloud.dev.ethpay.app"],
+        "com.apple.developer.icloud-services": ["CloudKit"],
+        "com.apple.developer.icloud-container-environment": "Production"
+      }
+    },
+    "android": {
+      "package": "dev.ethpay.app",
+      "adaptiveIcon": {
+        "backgroundColor": "#EEF4FB",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false,
+      "permissions": [
+        "android.permission.SCHEDULE_EXACT_ALARM"
+      ],
+      "blockedPermissions": [
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.READ_MEDIA_IMAGES",
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.RECORD_AUDIO"
+      ]
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-secure-store",
+      "expo-router",
+      "expo-sqlite",
+      "expo-font",
+      "react-native-quick-crypto",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "QRコードを読み取る時と、ブラウザで開いたサイトに渡す写真や動画をその場で撮る時に、カメラを使います。",
+          "microphonePermission": "ブラウザで開いたサイトに渡す動画をその場で撮る時に、音を録るためにマイクを使います。",
+          "recordAudioAndroid": false,
+          "barcodeScannerEnabled": true
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "ブラウザで開いたサイトに、あなたが選んだ写真を渡す時に使います。",
+          "cameraPermission": "QRコードを読み取る時と、ブラウザで開いたサイトに渡す写真や動画をその場で撮る時に、カメラを使います。",
+          "microphonePermission": "ブラウザで開いたサイトに渡す動画をその場で撮る時に、音を録るためにマイクを使います。"
+        }
+      ],
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "EthPay のロック解除と、送金や大事な操作の確認に Face ID を使います。"
+        }
+      ],
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 200,
+          "backgroundColor": "#EEF4FB",
+          "dark": {
+            "image": "./assets/splash-icon-dark.png",
+            "backgroundColor": "#081127"
+          }
+        }
+      ],
+      "expo-background-task",
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/notification-icon.png",
+          "color": "#1F5BFF",
+          "enableRemoteNotifications": false
+        }
+      ],
+      "./modules/ethpay-guard/plugin/withReleaseTaskAffinity",
+      "./modules/ethpay-guard/plugin/withoutPushReceiver",
+      [
+        "expo-dev-client",
+        {
+          "launchMode": "launcher"
+        }
+      ],
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "minSdkVersion": 30,
+            "extraProguardRules": "-keep class * extends androidx.room.RoomDatabase { <init>(); }"
+          }
+        }
+      ],
+      [
+        "expo-localization",
+        {
+          "supportedLocales": {
+            "ios": [
+              "ja",
+              "en",
+              "de",
+              "fr",
+              "it",
+              "zh-Hant",
+              "zh-Hans"
+            ],
+            "android": [
+              "ja",
+              "en",
+              "de",
+              "fr",
+              "it",
+              "zh-Hant",
+              "zh-Hans"
+            ]
+          }
+        }
+      ]
+    ],
+    "scheme": "ethpay",
+    "experiments": {
+      "typedRoutes": true
+    },
+    "extra": {
+      "eas": {
+        "projectId": "d5f2cef4-0b26-4ec8-b3ed-ae62bdb384f5"
+      }
+    },
+    "locales": {
+      "ja": "./locales/ja.json",
+      "en": "./locales/en.json",
+      "de": "./locales/de.json",
+      "fr": "./locales/fr.json",
+      "it": "./locales/it.json",
+      "zh-Hant": "./locales/zh-Hant.json",
+      "zh-Hans": "./locales/zh-Hans.json"
+    }
+  }
+}

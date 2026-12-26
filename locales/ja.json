@@ -1,0 +1,8 @@
+{
+  "ios": {
+    "NSCameraUsageDescription": "QRコードを読み取る時と、ブラウザで開いたサイトに渡す写真や動画をその場で撮る時に、カメラを使います。",
+    "NSMicrophoneUsageDescription": "ブラウザで開いたサイトに渡す動画をその場で撮る時に、音を録るためにマイクを使います。",
+    "NSFaceIDUsageDescription": "EthPay のロック解除と、送金や大事な操作の確認に Face ID を使います。",
+    "NSPhotoLibraryUsageDescription": "ブラウザで開いたサイトに、あなたが選んだ写真を渡す時に使います。"
+  }
+}

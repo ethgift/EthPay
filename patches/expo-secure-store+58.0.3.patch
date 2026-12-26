@@ -1,0 +1,775 @@
+diff --git a/node_modules/expo-secure-store/android/src/main/java/expo/modules/securestore/AuthenticationHelper.kt b/node_modules/expo-secure-store/android/src/main/java/expo/modules/securestore/AuthenticationHelper.kt
+index b60705b..caa472f 100644
+--- a/node_modules/expo-secure-store/android/src/main/java/expo/modules/securestore/AuthenticationHelper.kt
++++ b/node_modules/expo-secure-store/android/src/main/java/expo/modules/securestore/AuthenticationHelper.kt
+@@ -41,7 +41,7 @@ class AuthenticationHelper(
+     isAuthenticating = true
+ 
+     try {
+-      assertBiometricsSupport()
++      assertBiometricsSupport(options.allowScreenLock)
+       val fragmentActivity = getCurrentActivity() as? FragmentActivity
+         ?: throw AuthenticationException("Cannot display biometric prompt when the app is not in the foreground")
+ 
+@@ -49,10 +49,16 @@ class AuthenticationHelper(
+         fragmentActivity,
+         context,
+         options.authenticationPrompt,
+-        options.requireConfirmation
++        options.requireConfirmation,
++        options.allowScreenLock
+       )
+ 
+       return withContext(Dispatchers.Main.immediate) {
++        // EthPay (audit A4-L36): once the screen is stopped, BiometricPrompt shows nothing and never answers ("Called
++        // after onSaveInstanceState()"): this would wait forever, with isAuthenticating set, and every later prompt fail.
++        if (fragmentActivity.supportFragmentManager.isStateSaved) {
++          throw AuthenticationException("Cannot display biometric prompt when the app is not in the foreground")
++        }
+         return@withContext authenticationPrompt.authenticate(cipher)
+           ?: throw AuthenticationException("Couldn't get the authentication result")
+       }
+@@ -61,10 +67,15 @@ class AuthenticationHelper(
+     }
+   }
+ 
+-  fun assertBiometricsSupport() {
++  fun assertBiometricsSupport(allowScreenLock: Boolean = false) {
++    // EthPay: a key bound to both, and a prompt that takes both, exist from Android 11 (the app's oldest).
++    if (allowScreenLock && Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
++      throw AuthenticationException("The screen lock can open a value from Android 11 only")
++    }
+     val biometricManager = BiometricManager.from(context)
++    val authenticators = if (allowScreenLock) STRONG_OR_SCREEN_LOCK else BiometricManager.Authenticators.BIOMETRIC_STRONG
+     @SuppressLint("SwitchIntDef") // BiometricManager.BIOMETRIC_SUCCESS shouldn't do anything
+-    when (biometricManager.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG)) {
++    when (biometricManager.canAuthenticate(authenticators)) {
+       BiometricManager.BIOMETRIC_ERROR_HW_UNAVAILABLE, BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE -> {
+         throw AuthenticationException("No hardware available for biometric authentication. Use expo-local-authentication to check if the device supports it")
+       }
+@@ -90,5 +101,11 @@ class AuthenticationHelper(
+ 
+   companion object {
+     const val REQUIRE_AUTHENTICATION_PROPERTY = "requireAuthentication"
++
++    // EthPay (docs/DEVICE_LOCK.md 2.2): saved with the value, so that a read knows it whatever its caller says.
++    const val AUTHENTICATION_POLICY_PROPERTY = "authenticationPolicy"
++    const val DEVICE_OWNER = "deviceOwner"
++    internal const val STRONG_OR_SCREEN_LOCK =
++      BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL
+   }
+ }
+diff --git a/node_modules/expo-secure-store/android/src/main/java/expo/modules/securestore/AuthenticationPrompt.kt b/node_modules/expo-secure-store/android/src/main/java/expo/modules/securestore/AuthenticationPrompt.kt
+index 5308598..827db96 100644
+--- a/node_modules/expo-secure-store/android/src/main/java/expo/modules/securestore/AuthenticationPrompt.kt
++++ b/node_modules/expo-secure-store/android/src/main/java/expo/modules/securestore/AuthenticationPrompt.kt
+@@ -15,10 +15,11 @@ class AuthenticationPrompt(
+   private val currentActivity: FragmentActivity,
+   context: Context,
+   title: String,
+-  requireConfirmation: Boolean
++  requireConfirmation: Boolean,
++  allowScreenLock: Boolean = false
+ ) {
+   private var executor: Executor = ContextCompat.getMainExecutor(context)
+-  private var promptInfo = buildAuthenticationPromptInfo(context, title, requireConfirmation)
++  private var promptInfo = buildAuthenticationPromptInfo(context, title, requireConfirmation, allowScreenLock)
+ 
+   suspend fun authenticate(cipher: Cipher): BiometricPrompt.AuthenticationResult? =
+     suspendCoroutine { continuation ->
+@@ -64,9 +65,17 @@ class AuthenticationPrompt(
+ internal fun buildAuthenticationPromptInfo(
+   context: Context,
+   title: String,
+-  requireConfirmation: Boolean = true
++  requireConfirmation: Boolean = true,
++  allowScreenLock: Boolean = false
+ ): PromptInfo = PromptInfo.Builder()
+   .setTitle(title)
+-  .setNegativeButtonText(context.getString(android.R.string.cancel))
++  .apply {
++    // EthPay: the phone's screen lock takes the place of the cancel button; both together are refused by build().
++    if (allowScreenLock) {
++      setAllowedAuthenticators(AuthenticationHelper.STRONG_OR_SCREEN_LOCK)
++    } else {
++      setNegativeButtonText(context.getString(android.R.string.cancel))
++    }
++  }
+   .setConfirmationRequired(requireConfirmation)
+   .build()
+diff --git a/node_modules/expo-secure-store/android/src/main/java/expo/modules/securestore/SecureStoreExceptions.kt b/node_modules/expo-secure-store/android/src/main/java/expo/modules/securestore/SecureStoreExceptions.kt
+index 5b5669b..8a4ece8 100644
+--- a/node_modules/expo-secure-store/android/src/main/java/expo/modules/securestore/SecureStoreExceptions.kt
++++ b/node_modules/expo-secure-store/android/src/main/java/expo/modules/securestore/SecureStoreExceptions.kt
+@@ -8,6 +8,24 @@ internal class NullKeyException :
+ internal class WriteException(message: String?, key: String, keychain: String, cause: Throwable? = null) :
+   CodedException("An error occurred when writing to key: '$key' under keychain: '$keychain'. Caused by: ${message ?: "unknown"}", cause)
+ 
++// EthPay (D110, audit A2-L37): the encrypted item could not be written to the file (commit() false, no free space).
++// Its code is given, not inferred from the class name, so that the app can tell it from other write failures.
++internal class StorageFullException(key: String, keychain: String) :
++  CodedException("ERR_SECURESTORE_STORAGE_FULL", "Could not save the value for key '$key' under keychain '$keychain': the file could not be written (no free space?)", null)
++
++// EthPay (audit A4-M9): the Keystore did not answer. Nothing was erased; the same question may work a moment later.
++internal class KeyUnavailableException(alias: String, cause: Throwable) :
++  CodedException("ERR_SECURESTORE_KEY_UNAVAILABLE", "The Keystore could not be asked for the key '$alias': ${cause.message ?: "unknown"}", cause)
++
++// EthPay (audit A4, C274): the file with the encrypted values is there, and Android could not read it. Nothing was erased;
++// the app sees it as a key store that does not answer. Android reads the file again only when the app is started anew.
++internal class FileUnreadException :
++  CodedException("ERR_SECURESTORE_KEY_UNAVAILABLE", "The file of SecureStore could not be read", null)
++
++// EthPay (audit A4-M9): a value is saved, and the key it was encrypted with is not in the Keystore. It was not erased.
++internal class KeyMissingException(key: String, keychain: String, cause: Throwable? = null) :
++  CodedException("ERR_SECURESTORE_KEY_MISSING", "The value for key '$key' under keychain '$keychain' cannot be decrypted: its key is not in the Keystore", cause)
++
+ internal class EncryptException(message: String?, key: String, keychain: String, cause: Throwable? = null) :
+   CodedException("Could not encrypt the value for key '$key' under keychain '$keychain'. Caused by: ${message ?: "unknown"}", cause)
+ 
+diff --git a/node_modules/expo-secure-store/android/src/main/java/expo/modules/securestore/SecureStoreModule.kt b/node_modules/expo-secure-store/android/src/main/java/expo/modules/securestore/SecureStoreModule.kt
+index a8e50e8..2b7e54e 100644
+--- a/node_modules/expo-secure-store/android/src/main/java/expo/modules/securestore/SecureStoreModule.kt
++++ b/node_modules/expo-secure-store/android/src/main/java/expo/modules/securestore/SecureStoreModule.kt
+@@ -2,8 +2,12 @@ package expo.modules.securestore
+ 
+ import android.content.Context
+ import android.content.SharedPreferences
++import android.os.Build
+ import android.preference.PreferenceManager
+ import android.security.keystore.KeyPermanentlyInvalidatedException
++import android.system.ErrnoException
++import android.system.Os
++import android.system.OsConstants
+ import android.util.Log
+ import expo.modules.kotlin.exception.CodedException
+ import expo.modules.kotlin.exception.Exceptions
+@@ -13,13 +17,16 @@ import expo.modules.kotlin.modules.ModuleDefinition
+ import expo.modules.securestore.encryptors.AESEncryptor
+ import expo.modules.securestore.encryptors.HybridAESEncryptor
+ import expo.modules.securestore.encryptors.KeyBasedEncryptor
++import kotlinx.coroutines.delay
+ import kotlinx.coroutines.runBlocking
+ import org.json.JSONException
+ import org.json.JSONObject
++import java.io.File
+ import java.security.GeneralSecurityException
+ import java.security.KeyStore
+ import java.security.KeyStore.PrivateKeyEntry
+ import java.security.KeyStore.SecretKeyEntry
++import java.security.UnrecoverableEntryException
+ import javax.crypto.BadPaddingException
+ 
+ open class SecureStoreModule : Module() {
+@@ -66,6 +73,49 @@ open class SecureStoreModule : Module() {
+       }
+     }
+ 
++    // EthPay (audit A4-M9): the owner starts over after the key was lost. Removes every value that needs no
++    // authentication under the keychain service; until then neither a read nor a write removes one of them.
++    AsyncFunction("forgetUnauthenticatedValuesAsync") { options: SecureStoreOptions ->
++      val prefs = getSharedPreferences()
++      val editor = prefs.edit()
++      unauthenticatedItems(options.keychainService).forEach { editor.remove(it) }
++      if (!editor.commit()) {
++        throw DeleteException("Could not delete the items from SecureStore", "*", options.keychainService)
++      }
++    }
++
++    // EthPay (docs/DEVICE_LOCK.md 2.2): whether the saved value can still be opened, asked without a prompt: "present", or
++    // "gone" when its key is not there any more (the screen lock was taken off). Throws when the phone did not say.
++    AsyncFunction("probeValueAsync") Coroutine { key: String, options: SecureStoreOptions ->
++      return@Coroutine probeItemImpl(key, options)
++    }
++
++    // EthPay (docs/DEVICE_LOCK.md 3.3): removes every value under a keychain service, and the keys they were encrypted
++    // with, so that nothing left of the file on the phone can be opened again. The keys go first: that needs no free
++    // space. Never the service of the values that need no authentication, which holds the secrets.
++    AsyncFunction("forgetServiceAsync") { options: SecureStoreOptions ->
++      val service = options.keychainService
++      if (service == DEFAULT_KEYSTORE_ALIAS) {
++        throw DeleteException("Not for the default keychain service", "*", service)
++      }
++      try {
++        keyStore.load(null)
++        listOf(true, false).forEach { keyStore.deleteEntry(mAESEncryptor.getExtendedKeyStoreAlias(options, it)) }
++      } catch (e: Exception) {
++        throw DeleteException(e.message, "*", service, e)
++      } finally {
++        val prefs = getSharedPreferences()
++        val names = savedItems(service, true) + savedItems(service, false)
++        if (names.isNotEmpty()) {
++          val editor = prefs.edit()
++          names.forEach { editor.remove(it) }
++          if (!editor.commit()) {
++            throw DeleteException("Could not delete the items from SecureStore", "*", service)
++          }
++        }
++      }
++    }
++
+     Function("canUseBiometricAuthentication") {
+       return@Function try {
+         authenticationHelper.assertBiometricsSupport()
+@@ -130,10 +180,21 @@ open class SecureStoreModule : Module() {
+     val requireAuthentication = encryptedItem.optBoolean(AuthenticationHelper.REQUIRE_AUTHENTICATION_PROPERTY, false)
+     val usesKeystoreSuffix = encryptedItem.optBoolean(USES_KEYSTORE_SUFFIX_PROPERTY, false)
+ 
++    // EthPay (docs/DEVICE_LOCK.md 2.2): what the value was saved with counts, not what the caller says. A "deviceOwner"
++    // value is the only key of a wallet: it is never erased here, whatever the Keystore answers. Only a biometric one is.
++    options.authenticationPolicy = encryptedItem.optString(AuthenticationHelper.AUTHENTICATION_POLICY_PROPERTY)
++    val mayBeErased = requireAuthentication && !options.isDeviceOwner
++
+     try {
+       when (scheme) {
+         AESEncryptor.NAME -> {
+           val secretKeyEntry = getKeyEntryCompat(SecretKeyEntry::class.java, mAESEncryptor, options, requireAuthentication, usesKeystoreSuffix) ?: run {
++            // EthPay (audit A4-M9): a value is never erased because its key was not found. The app says so, and only the
++            // owner starts over. Items behind the biometric prompt keep the behaviour below: the system itself removes
++            // their key (screen lock taken off), and null is how the app learns it.
++            if (!mayBeErased) {
++              throw KeyMissingException(key, options.keychainService)
++            }
+             Log.w(
+               TAG,
+               "An entry was found for key $key under keychain ${options.keychainService}, but there is no corresponding KeyStore key. " +
+@@ -154,9 +215,17 @@ open class SecureStoreModule : Module() {
+         }
+       }
+     } catch (e: KeyPermanentlyInvalidatedException) {
++      // EthPay (audit A4-M9): not null for a value that needs no authentication: null reads as "never saved".
++      if (!mayBeErased) {
++        throw KeyMissingException(key, options.keychainService, e)
++      }
+       Log.w(TAG, "The requested key has been permanently invalidated. Returning null")
+       return null
+     } catch (e: BadPaddingException) {
++      // EthPay (audit A4-M9): kept, as above. The value was written with another key than the one there is now.
++      if (!mayBeErased) {
++        throw KeyMissingException(key, options.keychainService, e)
++      }
+       // The key from the KeyStore is unable to decode the entry. This is because a new key was generated, but the entries are encrypted using the old one.
+       // This usually means that the user has reinstalled the app. We can safely remove the old value and return null as it's impossible to decrypt it.
+       Log.w(
+@@ -175,6 +244,35 @@ open class SecureStoreModule : Module() {
+     }
+   }
+ 
++  /** EthPay: see probeValueAsync. Nothing is asked, decrypted or erased. */
++  private suspend fun probeItemImpl(key: String, options: SecureStoreOptions): String {
++    val saved = getSharedPreferences().getString(createKeychainAwareKey(key, options.keychainService), null) ?: return GONE
++    try {
++      val item = JSONObject(saved)
++      val requireAuthentication = item.optBoolean(AuthenticationHelper.REQUIRE_AUTHENTICATION_PROPERTY, false)
++      val alias = mAESEncryptor.getExtendedKeyStoreAlias(options, requireAuthentication)
++      // On Android 12 and later the phone deletes the key with the screen lock.
++      if (!findKey(alias)) {
++        return GONE
++      }
++      val entry = keyStore.getEntry(alias, null) as? SecretKeyEntry ?: return GONE
++      mAESEncryptor.assertKeyNotInvalidated(item, entry)
++      return PRESENT
++    } catch (e: KeyPermanentlyInvalidatedException) {
++      return GONE
++    } catch (e: CodedException) {
++      throw e
++    } catch (e: Exception) {
++      // Android 11 keeps what is left of the key when the screen lock is taken off. It was encrypted with the screen lock
++      // itself, and the Keystore then says of it that it cannot be recovered, not that it is invalidated (AOSP 11,
++      // KeyStore::resetUser and AndroidKeyStoreProvider.getKeyCharacteristics).
++      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && e is UnrecoverableEntryException) {
++        return GONE
++      }
++      throw KeyUnavailableException(key, e)
++    }
++  }
++
+   private suspend fun setItemImpl(key: String, value: String?, options: SecureStoreOptions, keyIsInvalidated: Boolean) {
+     val keychainAwareKey = createKeychainAwareKey(key, options.keychainService)
+     val prefs: SharedPreferences = getSharedPreferences()
+@@ -200,21 +298,37 @@ open class SecureStoreModule : Module() {
+        use in the encrypted JSON item so that we know how to decode and decrypt it when reading
+        back a value.
+        */
+-      val secretKeyEntry: SecretKeyEntry = getOrCreateKeyEntry(SecretKeyEntry::class.java, mAESEncryptor, options, options.requireAuthentication)
+-      val encryptedItem = mAESEncryptor.createEncryptedItem(
+-        value,
+-        secretKeyEntry,
+-        options,
+-        authenticationHelper
+-      )
++      val encryptedItem = if (options.requireAuthentication && options.isDeviceOwner) {
++        createDeviceOwnerItem(key, value, options)
++      } else {
++        val secretKeyEntry: SecretKeyEntry = getOrCreateKeyEntry(SecretKeyEntry::class.java, mAESEncryptor, options, options.requireAuthentication)
++        mAESEncryptor.createEncryptedItem(
++          value,
++          secretKeyEntry,
++          options,
++          authenticationHelper
++        )
++      }
+       encryptedItem.put(SCHEME_PROPERTY, AESEncryptor.NAME)
+-      saveEncryptedItem(encryptedItem, prefs, keychainAwareKey, options.requireAuthentication, options.keychainService)
++      if (options.requireAuthentication && options.isDeviceOwner) {
++        encryptedItem.put(AuthenticationHelper.AUTHENTICATION_POLICY_PROPERTY, AuthenticationHelper.DEVICE_OWNER)
++      }
++      // EthPay (D110, audit A2-L37): commit() is false when the file could not be written (no free space). The value
++      // then lives only in memory until the process ends: say so, as the null path and deleteItemImpl do.
++      if (!saveEncryptedItem(encryptedItem, prefs, keychainAwareKey, options.requireAuthentication, options.keychainService)) {
++        throw StorageFullException(key, options.keychainService)
++      }
+ 
+       // If a legacy value exists under this key we remove it to avoid unexpected errors in the future
+       if (prefs.contains(key)) {
+         prefs.edit().remove(key).apply()
+       }
+     } catch (e: KeyPermanentlyInvalidatedException) {
++      // EthPay (audit A4-M9): the key of the values that need no authentication is never deleted to make a new one.
++      // Nor is that of a "deviceOwner" value.
++      if (!options.requireAuthentication || options.isDeviceOwner) {
++        throw KeyMissingException(key, options.keychainService, e)
++      }
+       if (!keyIsInvalidated) {
+         Log.w(TAG, "Key has been invalidated, retrying with the key deleted")
+         return setItemImpl(key, value, options, true)
+@@ -229,6 +343,21 @@ open class SecureStoreModule : Module() {
+     }
+   }
+ 
++  /**
++   * EthPay (docs/DEVICE_LOCK.md 1.2): a "deviceOwner" value gets a new key each time, and asks nothing. One that is there is
++   * never written over, nor its key replaced: it may be the only key of a wallet. The app removes it first, when it has that
++   * key from elsewhere (forgetServiceAsync).
++   */
++  private fun createDeviceOwnerItem(key: String, value: String, options: SecureStoreOptions): JSONObject {
++    if (savedItems(options.keychainService, true).isNotEmpty()) {
++      throw WriteException("There is a value already", key, options.keychainService)
++    }
++    authenticationHelper.assertBiometricsSupport(allowScreenLock = true)
++    // As in findKey: connects again should the Keystore service have restarted (Android 11).
++    keyStore.load(null)
++    return mAESEncryptor.createDeviceOwnerItem(value, keyStore, options)
++  }
++
+   private fun saveEncryptedItem(encryptedItem: JSONObject, prefs: SharedPreferences, key: String, requireAuthentication: Boolean, keychainService: String): Boolean {
+     // We need a way to recognize entries that have been saved under an alias created with getExtendedKeychain
+     encryptedItem.put(USES_KEYSTORE_SUFFIX_PROPERTY, true)
+@@ -310,14 +439,16 @@ open class SecureStoreModule : Module() {
+     return keyStoreEntryClass.cast(entry)
+   }
+ 
+-  private fun <E : KeyStore.Entry> getKeyEntry(
++  private suspend fun <E : KeyStore.Entry> getKeyEntry(
+     keyStoreEntryClass: Class<E>,
+     encryptor: KeyBasedEncryptor<E>,
+     options: SecureStoreOptions,
+     requireAuthentication: Boolean
+   ): E? {
+     val keystoreAlias = encryptor.getExtendedKeyStoreAlias(options, requireAuthentication)
+-    return if (keyStore.containsAlias(keystoreAlias)) {
++    // EthPay (audit A4-M9): the biometric item's key is asked for as before, every other as findKey says.
++    val found = if (requireAuthentication && !options.isDeviceOwner) keyStore.containsAlias(keystoreAlias) else findKey(keystoreAlias)
++    return if (found) {
+       val entry = keyStore.getEntry(keystoreAlias, null)
+       if (!keyStoreEntryClass.isInstance(entry)) {
+         throw KeyStoreException("The entry for the keystore alias \"$keystoreAlias\" is not a ${keyStoreEntryClass.simpleName}")
+@@ -329,7 +460,57 @@ open class SecureStoreModule : Module() {
+     }
+   }
+ 
+-  private fun <E : KeyStore.Entry> getOrCreateKeyEntry(
++  /**
++   * EthPay (audit A4-M9): whether the Keystore has this key. containsAlias() answers false both when there is no such key
++   * and when the question failed, and that false used to be taken for "the app was reinstalled": the value was erased, or
++   * a new key was made in place of the one everything is encrypted with. So a false is not believed at once:
++   * - Android 11 and older: a KeyStore keeps the connection it was loaded with, and answers false for good once the
++   *   system's Keystore service has restarted. load() connects again (as expo/expo#55804 does).
++   * - Android 12 and later: getKey() gives null only when there is no such key, and throws for every other failure.
++   * Throws KeyUnavailableException when the Keystore did not answer.
++   */
++  private suspend fun findKey(keystoreAlias: String): Boolean {
++    var failure: Exception? = null
++    for (attempt in 0 until KEY_LOOKUPS) {
++      if (attempt > 0) {
++        delay(KEY_LOOKUP_PAUSE_MS * attempt)
++      }
++      try {
++        if (attempt > 0) {
++          keyStore.load(null)
++        }
++        if (keyStore.containsAlias(keystoreAlias)) {
++          return true
++        }
++        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
++          return keyStore.getKey(keystoreAlias, null) != null
++        }
++        failure = null
++      } catch (e: Exception) {
++        failure = e
++      }
++    }
++    failure?.let { throw KeyUnavailableException(keystoreAlias, it) }
++    return false
++  }
++
++  /** EthPay (audit A4-M9): the names, in the preferences, of the values that need no authentication under a keychain service. */
++  private fun unauthenticatedItems(keychainService: String): List<String> = savedItems(keychainService, false)
++
++  private fun savedItems(keychainService: String, requireAuthentication: Boolean): List<String> =
++    getSharedPreferences().all.mapNotNull { (name, value) ->
++      val item = try {
++        JSONObject(value as? String ?: return@mapNotNull null)
++      } catch (e: JSONException) {
++        return@mapNotNull null
++      }
++      name.takeIf {
++        item.optString(KEYSTORE_ALIAS_PROPERTY) == keychainService &&
++          item.optBoolean(AuthenticationHelper.REQUIRE_AUTHENTICATION_PROPERTY, false) == requireAuthentication
++      }
++    }
++
++  private suspend fun <E : KeyStore.Entry> getOrCreateKeyEntry(
+     keyStoreEntryClass: Class<E>,
+     encryptor: KeyBasedEncryptor<E>,
+     options: SecureStoreOptions,
+@@ -339,12 +520,16 @@ open class SecureStoreModule : Module() {
+       // Android won't allow us to generate the keys if the device doesn't support biometrics or no biometrics are enrolled
+       if (requireAuthentication) {
+         authenticationHelper.assertBiometricsSupport()
++      } else if (unauthenticatedItems(options.keychainService).isNotEmpty()) {
++        // EthPay (audit A4-M9): a new key takes the place of the old one, and everything written with that one is then
++        // lost. Never while there is anything written with it.
++        throw KeyMissingException("*", options.keychainService)
+       }
+       encryptor.initializeKeyStoreEntry(keyStore, options)
+     }
+   }
+ 
+-  private fun <E : KeyStore.Entry> getKeyEntryCompat(
++  private suspend fun <E : KeyStore.Entry> getKeyEntryCompat(
+     keyStoreEntryClass: Class<E>,
+     encryptor: KeyBasedEncryptor<E>,
+     options: SecureStoreOptions,
+@@ -358,8 +543,34 @@ open class SecureStoreModule : Module() {
+     }
+   }
+ 
++  // EthPay (audit A4, C274): Android reads the file once in the life of the app, and when that read fails it only logs it
++  // and goes on with nothing in memory. The next value saved then writes the whole file anew, without what was in it. So
++  // until the first answer that can be believed, "nothing saved" beside a file with items in it is neither read, nor
++  // written over. Asked once only: later on, a write that did not reach the file leaves the two apart as well.
++  @Volatile
++  private var fileWasRead = false
++
+   fun getSharedPreferences(): SharedPreferences {
+-    return reactContext.getSharedPreferences(SHARED_PREFERENCES_NAME, Context.MODE_PRIVATE)
++    val prefs = reactContext.getSharedPreferences(SHARED_PREFERENCES_NAME, Context.MODE_PRIVATE)
++    if (!fileWasRead) {
++      if (prefs.all.isEmpty() && fileHasItems()) {
++        throw FileUnreadException()
++      }
++      fileWasRead = true
++    }
++    return prefs
++  }
++
++  /** EthPay (audit A4, C274): the file, or the copy Android keeps while it writes, is larger than an empty one, or cannot be looked at. */
++  private fun fileHasItems(): Boolean {
++    val file = File(reactContext.dataDir, "shared_prefs/$SHARED_PREFERENCES_NAME.xml").path
++    return listOf(file, "$file.bak").any { path ->
++      try {
++        Os.stat(path).st_size > EMPTY_FILE_BYTES
++      } catch (e: ErrnoException) {
++        e.errno != OsConstants.ENOENT
++      }
++    }
+   }
+ 
+   /**
+@@ -380,6 +591,17 @@ open class SecureStoreModule : Module() {
+     const val DEFAULT_KEYSTORE_ALIAS = "key_v1"
+     const val AUTHENTICATED_KEYSTORE_SUFFIX = "keystoreAuthenticated"
+     const val UNAUTHENTICATED_KEYSTORE_SUFFIX = "keystoreUnauthenticated"
++
++    // EthPay: the answers of probeValueAsync.
++    private const val PRESENT = "present"
++    private const val GONE = "gone"
++
++    // EthPay (audit A4-M9): how often a key that was not found is asked for, and the pause before each new try.
++    private const val KEY_LOOKUPS = 3
++    private const val KEY_LOOKUP_PAUSE_MS = 100L
++
++    // EthPay (audit A4, C274): a file with nothing in it has about 65 bytes, one with a single item more than 200.
++    private const val EMPTY_FILE_BYTES = 100L
+   }
+ }
+ 
+diff --git a/node_modules/expo-secure-store/android/src/main/java/expo/modules/securestore/SecureStoreOptions.kt b/node_modules/expo-secure-store/android/src/main/java/expo/modules/securestore/SecureStoreOptions.kt
+index 169973f..1fb3587 100644
+--- a/node_modules/expo-secure-store/android/src/main/java/expo/modules/securestore/SecureStoreOptions.kt
++++ b/node_modules/expo-secure-store/android/src/main/java/expo/modules/securestore/SecureStoreOptions.kt
+@@ -11,13 +11,26 @@ class SecureStoreOptions(
+   @Field var authenticationPrompt: String = " ",
+   @Field var keychainService: String = SecureStoreModule.DEFAULT_KEYSTORE_ALIAS,
+   @Field var requireAuthentication: Boolean = false,
+-  @Field var requireConfirmation: Boolean = true
++  @Field var requireConfirmation: Boolean = true,
++  // EthPay (docs/DEVICE_LOCK.md 2.2). With requireAuthentication: "deviceOwner" lets the phone's own screen lock open the
++  // value as well as a strong biometric; anything else is the biometric alone, as before.
++  @Field var authenticationPolicy: String = "",
++  // EthPay: asks for the biometric only, for a "deviceOwner" value too (the strict guard, docs/DEVICE_LOCK.md 4.2).
++  @Field var biometricOnly: Boolean = false,
++  // EthPay: for a value that needs no authentication, its key works only while the phone is unlocked. Android 15 and
++  // later: on 12 to 14 such a key is deleted when the screen lock is taken off (KeyGenParameterSpec's own warning).
++  @Field var unlockedDeviceRequired: Boolean = false
+ ) : Record, Serializable
+ 
++/** EthPay: the value opened by the phone's screen lock or a strong biometric. It is the only key of a wallet. */
++internal val SecureStoreOptions.isDeviceOwner: Boolean
++  get() = authenticationPolicy == AuthenticationHelper.DEVICE_OWNER
++
+ internal data class AuthenticationPromptOptions(
+   val authenticationPrompt: String,
+   val requireAuthentication: Boolean,
+-  val requireConfirmation: Boolean
++  val requireConfirmation: Boolean,
++  val allowScreenLock: Boolean = false
+ )
+ 
+ internal fun SecureStoreOptions.toAuthenticationPromptOptions(
+@@ -25,5 +38,6 @@ internal fun SecureStoreOptions.toAuthenticationPromptOptions(
+ ) = AuthenticationPromptOptions(
+   authenticationPrompt = authenticationPrompt,
+   requireAuthentication = requireAuthentication,
+-  requireConfirmation = requireConfirmation
++  requireConfirmation = requireConfirmation,
++  allowScreenLock = isDeviceOwner && !biometricOnly
+ )
+diff --git a/node_modules/expo-secure-store/android/src/main/java/expo/modules/securestore/encryptors/AESEncryptor.kt b/node_modules/expo-secure-store/android/src/main/java/expo/modules/securestore/encryptors/AESEncryptor.kt
+index 56aeaac..239acd6 100644
+--- a/node_modules/expo-secure-store/android/src/main/java/expo/modules/securestore/encryptors/AESEncryptor.kt
++++ b/node_modules/expo-secure-store/android/src/main/java/expo/modules/securestore/encryptors/AESEncryptor.kt
+@@ -1,8 +1,10 @@
+ package expo.modules.securestore.encryptors
+ 
+ import android.annotation.TargetApi
++import android.os.Build
+ import android.security.keystore.KeyGenParameterSpec
+ import android.security.keystore.KeyProperties
++import android.security.keystore.KeyProtection
+ import android.util.Base64
+ import expo.modules.securestore.AuthenticationHelper
+ import expo.modules.securestore.DecryptException
+@@ -14,12 +16,14 @@ import org.json.JSONObject
+ import java.nio.charset.StandardCharsets
+ import java.security.GeneralSecurityException
+ import java.security.KeyStore
++import java.security.SecureRandom
+ import java.security.UnrecoverableEntryException
+ import java.security.spec.AlgorithmParameterSpec
+ import javax.crypto.Cipher
+ import javax.crypto.IllegalBlockSizeException
+ import javax.crypto.KeyGenerator
+ import javax.crypto.spec.GCMParameterSpec
++import javax.crypto.spec.SecretKeySpec
+ 
+ /**
+  * An encryptor that stores a symmetric key (AES) in the Android keystore. It generates a new IV
+@@ -62,6 +66,12 @@ class AESEncryptor : KeyBasedEncryptor<KeyStore.SecretKeyEntry> {
+       .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+       .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+       .setUserAuthenticationRequired(options.requireAuthentication)
++      .apply {
++        // EthPay: from Android 15 only, see SecureStoreOptions.
++        if (!options.requireAuthentication && options.unlockedDeviceRequired && Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
++          setUnlockedDeviceRequired(true)
++        }
++      }
+       .build()
+ 
+     val keyGenerator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, keyStore.provider)
+@@ -73,6 +83,51 @@ class AESEncryptor : KeyBasedEncryptor<KeyStore.SecretKeyEntry> {
+       ?: throw UnrecoverableEntryException("Could not retrieve the newly generated secret key entry")
+   }
+ 
++  /**
++   * EthPay (docs/DEVICE_LOCK.md 1.2): encrypts a "deviceOwner" value without asking the owner anything. A Keystore key that
++   * needs the owner for each use needs them for encrypting as well. So this key is made here, encrypts this one value, and
++   * then goes into the Keystore, which never gives it out again and decrypts with it only after the screen lock or a strong
++   * biometric, each time. Such a key outlives a new fingerprint or face and a changed screen lock; the phone destroys it when
++   * the screen lock is taken off. A key of the same name is replaced: the caller has seen that nothing is encrypted with it.
++   */
++  @Throws(GeneralSecurityException::class)
++  internal fun createDeviceOwnerItem(plaintextValue: String, keyStore: KeyStore, options: SecureStoreOptions): JSONObject {
++    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
++      throw GeneralSecurityException("A key bound to the screen lock needs Android 11")
++    }
++    val raw = ByteArray(AES_KEY_SIZE_BITS / 8)
++    SecureRandom().nextBytes(raw)
++    try {
++      val key = SecretKeySpec(raw, KeyProperties.KEY_ALGORITHM_AES)
++      val cipher = Cipher.getInstance(AES_CIPHER)
++      cipher.init(Cipher.ENCRYPT_MODE, key)
++      val gcmSpec = cipher.parameters.getParameterSpec(GCMParameterSpec::class.java)
++      val item = createEncryptedItemWithCipher(plaintextValue, cipher, gcmSpec)
++
++      // The last moment to see that the key opens the item without asking the owner.
++      val check = Cipher.getInstance(AES_CIPHER)
++      check.init(Cipher.DECRYPT_MODE, key, gcmSpec)
++      val opened = check.doFinal(Base64.decode(item.getString(CIPHERTEXT_PROPERTY), Base64.DEFAULT))
++      if (String(opened, StandardCharsets.UTF_8) != plaintextValue) {
++        throw GeneralSecurityException("The encrypted value does not open")
++      }
++
++      keyStore.setEntry(
++        getExtendedKeyStoreAlias(options, requireAuthentication = true),
++        KeyStore.SecretKeyEntry(key),
++        KeyProtection.Builder(KeyProperties.PURPOSE_DECRYPT)
++          .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
++          .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
++          .setUserAuthenticationRequired(true)
++          .setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG or KeyProperties.AUTH_DEVICE_CREDENTIAL)
++          .build()
++      )
++      return item
++    } finally {
++      raw.fill(0)
++    }
++  }
++
+   @Throws(IllegalBlockSizeException::class, GeneralSecurityException::class)
+   override suspend fun createEncryptedItem(
+     plaintextValue: String,
+@@ -138,6 +193,19 @@ class AESEncryptor : KeyBasedEncryptor<KeyStore.SecretKeyEntry> {
+     return String(unlockedCipher.doFinal(ciphertextBytes), StandardCharsets.UTF_8)
+   }
+ 
++  /**
++   * EthPay (docs/DEVICE_LOCK.md 5.5): starts a decryption and leaves it there, with no prompt and nothing decrypted: a key
++   * the phone has invalidated for good says so already here (KeyPermanentlyInvalidatedException).
++   */
++  @Throws(GeneralSecurityException::class, JSONException::class)
++  internal fun assertKeyNotInvalidated(encryptedItem: JSONObject, keyStoreEntry: KeyStore.SecretKeyEntry) {
++    val gcmSpec = GCMParameterSpec(
++      encryptedItem.getInt(GCM_AUTHENTICATION_TAG_LENGTH_PROPERTY),
++      Base64.decode(encryptedItem.getString(IV_PROPERTY), Base64.DEFAULT)
++    )
++    Cipher.getInstance(AES_CIPHER).init(Cipher.DECRYPT_MODE, keyStoreEntry.secretKey, gcmSpec)
++  }
++
+   companion object {
+     const val NAME = "aes"
+     const val AES_CIPHER = "AES/GCM/NoPadding"
+diff --git a/node_modules/expo-secure-store/ios/SecureStoreModule.swift b/node_modules/expo-secure-store/ios/SecureStoreModule.swift
+index 9bc191e..8db38af 100644
+--- a/node_modules/expo-secure-store/ios/SecureStoreModule.swift
++++ b/node_modules/expo-secure-store/ios/SecureStoreModule.swift
+@@ -58,6 +58,33 @@ public final class SecureStoreModule: Module {
+       }
+     }
+ 
++    // EthPay (docs/DEVICE_LOCK.md 2.2): whether the saved value is still there, asked without showing anything: "present",
++    // or "gone" (the passcode was turned off). Throws when the phone did not say.
++    AsyncFunction("probeValueAsync") { (key: String, options: SecureStoreOptions) -> String in
++      guard let key = validate(for: key) else {
++        throw InvalidKeyException()
++      }
++      var search = query(with: key, options: options, requireAuthentication: options.requireAuthentication)
++      search[kSecMatchLimit as String] = kSecMatchLimitOne
++      search[kSecReturnData as String] = kCFBooleanTrue
++      #if !os(tvOS)
++      let context = LAContext()
++      context.interactionNotAllowed = true
++      search[kSecUseAuthenticationContext as String] = context
++      #endif
++
++      var item: CFTypeRef?
++      let status = SecItemCopyMatching(search as CFDictionary, &item)
++      switch status {
++      case errSecSuccess, errSecInteractionNotAllowed:
++        return "present"
++      case errSecItemNotFound:
++        return "gone"
++      default:
++        throw KeyChainException(status)
++      }
++    }
++
+     Function("canUseBiometricAuthentication") {() -> Bool in
+       #if os(tvOS)
+       return false
+@@ -144,9 +171,7 @@ public final class SecureStoreModule: Module {
+       }
+     }
+ 
+-    if let authPrompt = options.authenticationPrompt {
+-      query[kSecUseOperationPrompt as String] = authPrompt
+-    }
++    addPrompt(to: &query, options: options)
+ 
+     let status = SecItemUpdate(query as CFDictionary, updateDictionary as CFDictionary)
+ 
+@@ -163,9 +188,7 @@ public final class SecureStoreModule: Module {
+     query[kSecMatchLimit as String] = kSecMatchLimitOne
+     query[kSecReturnData as String] = kCFBooleanTrue
+ 
+-    if let authPrompt = options.authenticationPrompt {
+-      query[kSecUseOperationPrompt as String] = authPrompt
+-    }
++    addPrompt(to: &query, options: options)
+ 
+     var item: CFTypeRef?
+     let status = SecItemCopyMatching(query as CFDictionary, &item)
+@@ -183,6 +206,25 @@ public final class SecureStoreModule: Module {
+     }
+   }
+ 
++  /// EthPay: a "deviceOwner" value gives its reason through an LAContext, a new one each time so that no earlier answer
++  /// is used again; kSecUseOperationPrompt has been deprecated since iOS 14. The others are asked for as before.
++  private func addPrompt(to query: inout [String: Any], options: SecureStoreOptions) {
++    guard let authPrompt = options.authenticationPrompt else {
++      return
++    }
++    #if !os(tvOS)
++    if options.isDeviceOwner {
++      let context = LAContext()
++      if !authPrompt.isEmpty {
++        context.localizedReason = authPrompt
++      }
++      query[kSecUseAuthenticationContext as String] = context
++      return
++    }
++    #endif
++    query[kSecUseOperationPrompt as String] = authPrompt
++  }
++
+   private func query(with key: String, options: SecureStoreOptions, requireAuthentication: Bool? = nil) -> [String: Any] {
+     var service = options.keychainService ?? "app"
+     if let requireAuthentication {
+@@ -229,7 +271,7 @@ public final class SecureStoreModule: Module {
+     guard let accessControl = SecAccessControlCreateWithFlags(
+       kCFAllocatorDefault,
+       attributeWith(options: options),
+-      .biometryCurrentSet,
++      options.isDeviceOwner ? .userPresence : .biometryCurrentSet,
+       &error
+     ) else {
+       let errorCode = error.map { CFErrorGetCode($0.takeRetainedValue()) }
+diff --git a/node_modules/expo-secure-store/ios/SecureStoreOptions.swift b/node_modules/expo-secure-store/ios/SecureStoreOptions.swift
+index ecaf891..fd5375f 100644
+--- a/node_modules/expo-secure-store/ios/SecureStoreOptions.swift
++++ b/node_modules/expo-secure-store/ios/SecureStoreOptions.swift
+@@ -15,4 +15,13 @@ internal struct SecureStoreOptions: Record {
+ 
+   @Field
+   var accessGroup: String?
++
++  // EthPay (docs/DEVICE_LOCK.md 2.2): "deviceOwner" lets the phone's passcode open the value as well as Face ID / Touch ID
++  // (.userPresence); anything else is .biometryCurrentSet, as before.
++  @Field
++  var authenticationPolicy: String?
++
++  internal var isDeviceOwner: Bool {
++    return authenticationPolicy == "deviceOwner"
++  }
+ }

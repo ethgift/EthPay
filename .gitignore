@@ -1,0 +1,63 @@
+# Learn more https://docs.github.com/en/get-started/getting-started-with-git/ignoring-files
+
+# dependencies
+node_modules/
+
+# Expo
+.expo/
+dist/
+web-build/
+expo-env.d.ts
+
+# Native
+.kotlin/
+*.orig.*
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+
+# Metro
+.metro-health-check*
+
+# debug
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+
+# macOS
+.DS_Store
+*.pem
+
+# local env files
+.env*.local
+
+# typescript
+*.tsbuildinfo
+
+# generated native folders
+/ios
+/android
+# build output of the app's own native modules (a local Gradle build)
+/modules/*/android/build/
+
+# forge build output (scripts/dev-chain.sh)
+/out/
+/cache/
+
+# Python (design scripts)
+__pycache__/
+
+# contracts (Foundry): build output, and the test library fetched by scripts/contracts.sh
+contracts/out/
+contracts/cache/
+contracts/broadcast/
+contracts/lib/
+
+# the website's builds (site/build.mjs): site/dist and local ones such as site/dist-donate
+site/dist*
+
+# local secrets of the website's worker (wrangler dev): never committed
+site/.dev.vars*
+site/.wrangler/

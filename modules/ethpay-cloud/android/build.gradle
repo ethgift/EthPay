@@ -1,0 +1,24 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'expo.modules.ethpaycloud'
+version = '0.1.0'
+
+android {
+  namespace "expo.modules.ethpaycloud"
+  defaultConfig {
+    versionCode 1
+    versionName "0.1.0"
+  }
+  lintOptions {
+    abortOnError false
+  }
+}
+
+dependencies {
+  // Identity.getAuthorizationClient: the access token for the Drive app folder (no sign-in library, no web view).
+  // 22.0.0 is the first without the old GoogleSignIn classes (checked 2026-12-17).
+  implementation 'com.google.android.gms:play-services-auth:22.0.0'
+}

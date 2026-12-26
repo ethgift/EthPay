@@ -1,0 +1,9 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["EthpayCloudModule"]
+  },
+  "android": {
+    "modules": ["expo.modules.ethpaycloud.EthpayCloudModule"]
+  }
+}

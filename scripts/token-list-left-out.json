@@ -1,0 +1,18 @@
+{
+  "ethereum": {
+    "0x5B7533812759B45C2B44C19e320ba2cD2681b542": "AGIX: paused, cannot be sent",
+    "0x71F85B2E46976bD21302B64329868fd15eb0D127": "AXN: paused, cannot be sent",
+    "0x8c15Ef5b4B21951d50E53E4fbdA8298FFAD25057": "FX: paused, cannot be sent",
+    "0xEBd9D99A3982d547C5Bb4DB7E3b1F9F14b67Eb83": "ID: Everest's, paused, cannot be sent; SPACE ID has the ticker now",
+    "0x27C70Cd1946795B66be9d954418546998b546634": "LEASH: about 8 * 10^17 of them now, about 100,000 once",
+    "0x1C9491865a1DE77C5b6e19d2E6a5F1D7a6F2b25F": "MATTER: cannot be sent",
+    "0x383518188C0C6d7730D91b2c03a03C837814a899": "OHM: the first version, replaced by 0x64aa3364F17a4D01c6f1751Fd97C2BD3D7e7f1D5",
+    "0x1614F18Fc94f47967A3Fbe5FfcD46d4e7Da3D787": "PAID: paused, cannot be sent",
+    "0xA4EED63db85311E22dF4473f87CcfC3DaDCFA3E3": "RBC: the first version, paused, replaced by 0x3330BFb7332cA23cd071631837dC289B09C33333",
+    "0x57Ab1ec28D129707052df4dF418D58a2D46d5f51": "sUSD: retired, supply 0, cannot be sent",
+    "0x8dAEBADE922dF735c38C80C7eBD708Af50815fAa": "TBTC: the first version, 4 left, replaced by 0x18084fbA666a33d37592fA2633fD49a74DD93a88",
+    "0x40FD72257597aA14C7231A7B1aaa29Fce868F677": "XOR: about 5 * 10^39 of them now",
+    "0x5Dc02Ea99285E17656b8350722694c35154DB1E8": "BOND: Bonded Finance's; BarnBridge 0x0391D2021f89DC339F60Fff84546EA23E337750f has the ticker too, and the list cannot tell which one is meant",
+    "0xD5525D397898e5502075Ea5E830d8914f6F0affe": "MEME: the pineapple one; Memecoin 0xb131f4A55907B10d1F0A50d8ab8FA09EC342cd74 has the ticker too, and the list cannot tell which one is meant"
+  }
+}

@@ -1,0 +1,12 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <!-- Window.setHideOverlayWindows (API 31+): a normal permission, nothing is asked of the owner. -->
+  <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
+  <!-- To see the apps that hold an accessibility service, and who installed them, without QUERY_ALL_PACKAGES. -->
+  <queries>
+    <intent>
+      <action android:name="android.accessibilityservice.AccessibilityService" />
+    </intent>
+    <!-- So the shell reads back as the app that asked for an adb or root install (recorded on Android 14+; A2-L9). -->
+    <package android:name="com.android.shell" />
+  </queries>
+</manifest>

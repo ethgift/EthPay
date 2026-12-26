@@ -1,0 +1,8 @@
+{
+  "ios": {
+    "NSCameraUsageDescription": "EthPay 使用相機掃描 QR 碼，以及為你在瀏覽器中開啟的網站拍攝照片或影片。",
+    "NSMicrophoneUsageDescription": "為你在瀏覽器中開啟的網站拍攝影片時，EthPay 會使用麥克風錄製聲音。",
+    "NSFaceIDUsageDescription": "EthPay 使用 Face ID 解鎖，以及確認付款和其他重要操作。",
+    "NSPhotoLibraryUsageDescription": "EthPay 會使用你的照片，將你選擇的照片提供給你在瀏覽器中開啟的網站。"
+  }
+}

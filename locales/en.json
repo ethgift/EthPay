@@ -1,0 +1,8 @@
+{
+  "ios": {
+    "NSCameraUsageDescription": "EthPay uses the camera to scan QR codes, and to take a photo or video for a site you opened in its browser.",
+    "NSMicrophoneUsageDescription": "EthPay uses the microphone to record the sound of a video you take for a site you opened in its browser.",
+    "NSFaceIDUsageDescription": "EthPay uses Face ID to unlock and to confirm payments and other important actions.",
+    "NSPhotoLibraryUsageDescription": "EthPay uses your photos to pass the ones you choose to a site you opened in its browser."
+  }
+}

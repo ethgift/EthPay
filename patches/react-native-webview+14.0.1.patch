@@ -1,0 +1,1215 @@
+diff --git a/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/EthpayPageDialogs.java b/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/EthpayPageDialogs.java
+new file mode 100644
+index 0000000..d81d4f9
+--- /dev/null
++++ b/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/EthpayPageDialogs.java
+@@ -0,0 +1,139 @@
++package com.reactnativecommunity.webview;
++
++import android.app.Activity;
++import android.app.AlertDialog;
++import android.net.Uri;
++import android.os.Handler;
++import android.os.Looper;
++import android.webkit.JsResult;
++
++import androidx.annotation.Nullable;
++
++import com.facebook.react.bridge.ReadableMap;
++
++import java.util.Locale;
++
++/**
++ * ETHPAY-PATCH(A4-M5): the windows a page opens by itself (window.alert, confirm; prompt never opens one: see
++ * RNCWebChromeClient). WebView's own were drawn over whatever was on the screen, the wallet's sheets and the PIN sheet
++ * too, and a page could take the site's name off them (a frame made by the page has no address of its own).
++ *
++ * Whether one is shown is decided here, as it is asked for: the web view is what is in front (its window has the focus,
++ * so no sheet, no other window and no system prompt lies over it; its tab is not hidden), and the document that asks is
++ * of the site the app has named for this tab. Its title is the app's, with that site's domain in it. The kind of frame
++ * is not told here: the address that comes with the call is the frame's own, and one without a site (about:srcdoc,
++ * data:) or of another site is refused.
++ *
++ * Looked at again for half a second before it is refused: a wallet sheet may still be on its way down when its answer
++ * reaches the page, the app names a site a moment after its page is shown, and after one window has closed the focus
++ * comes back a moment later. Refused: alert is over, confirm is "no".
++ * One shown is closed ("no") as soon as the app takes the name back (a wallet sheet, another tab, a blocked site, a page
++ * of another site) or the web view goes (the lock). Each call is answered once.
++ */
++final class EthpayPageDialogs {
++    /** How often, and how far apart, it is looked at again. */
++    private static final int LOOKS = 5;
++    private static final long LOOK_MS = 100;
++    /** No page's text is laid out past this many characters. */
++    private static final int LONGEST = 2000;
++
++    private final RNCWebView mPage;
++    private String mSite = "";
++    private String mTitle = "";
++    private String mOk = "";
++    private String mCancel = "";
++    /** The one on the screen. Null again once it is closed and answered. */
++    private @Nullable AlertDialog mShown;
++
++    EthpayPageDialogs(RNCWebView page) {
++        mPage = page;
++    }
++
++    /** What the app says of this tab now: its site's domain, the title and the two buttons' words. No site: no window. */
++    void setNames(@Nullable ReadableMap names) {
++        String site = text(names, "site");
++        if (!site.equals(mSite)) close();
++        mSite = site;
++        mTitle = text(names, "title");
++        mOk = text(names, "ok");
++        mCancel = text(names, "cancel");
++    }
++
++    private static String text(@Nullable ReadableMap m, String key) {
++        String v = m != null && m.hasKey(key) && !m.isNull(key) ? m.getString(key) : null;
++        return v == null ? "" : v;
++    }
++
++    /** `asks`: a confirm, with a second button. */
++    void ask(@Nullable String url, @Nullable String message, boolean asks, JsResult result) {
++        ask(url, message, asks, result, LOOKS);
++    }
++
++    private void ask(@Nullable String url, @Nullable String message, boolean asks, JsResult result, int looks) {
++        if (show(url, message, asks, result)) return;
++        if (looks <= 0) {
++            result.cancel();
++            return;
++        }
++        new Handler(Looper.getMainLooper()).postDelayed(() -> ask(url, message, asks, result, looks - 1), LOOK_MS);
++    }
++
++    /** Closes the one on the screen, with "no" for its answer. */
++    void close() {
++        if (mShown == null) return;
++        try {
++            mShown.dismiss();
++        } catch (RuntimeException e) {
++            // The activity went first and took its windows with it (IllegalArgumentException, "not attached to window
++            // manager"): there is nothing to close, and the dismiss listener is still told.
++        }
++    }
++
++    /** The page is what the owner is looking at: nothing of the wallet's or the phone's over it, and its tab in front. */
++    boolean inFront() {
++        return mPage.isShown() && mPage.hasWindowFocus();
++    }
++
++    private boolean show(@Nullable String url, @Nullable String message, boolean asks, JsResult result) {
++        Activity activity = mPage.getThemedReactContext().getCurrentActivity();
++        if (mShown != null || !named(url) || !inFront() || activity == null || activity.isFinishing() || activity.isDestroyed()) return false;
++        String said = message == null ? "" : message;
++        if (said.length() > LONGEST) said = said.substring(0, Character.isHighSurrogate(said.charAt(LONGEST - 1)) ? LONGEST - 1 : LONGEST) + "…";
++        // Set by the first answer: a tap and a close at the same moment give one.
++        final boolean[] answered = {false};
++        AlertDialog.Builder builder = new AlertDialog.Builder(activity)
++            .setTitle(mTitle)
++            .setMessage(said)
++            .setPositiveButton(mOk, (d, which) -> {
++                if (answered[0]) return;
++                answered[0] = true;
++                result.confirm();
++            })
++            // However it closes (Cancel, the back key, a touch outside, close()): "no".
++            .setOnDismissListener(d -> {
++                mShown = null;
++                if (answered[0]) return;
++                answered[0] = true;
++                result.cancel();
++            });
++        if (asks) builder.setNegativeButton(mCancel, null);
++        try {
++            mShown = builder.show();
++        } catch (RuntimeException e) {
++            // The activity's window went meanwhile (BadTokenException).
++            mShown = null;
++            return false;
++        }
++        return true;
++    }
++
++    /** Whether the document that asks is of the site named, or under it. */
++    private boolean named(@Nullable String url) {
++        if (mSite.isEmpty() || url == null) return false;
++        Uri at = Uri.parse(url);
++        String host = at.getHost();
++        if (host == null || !("https".equals(at.getScheme()) || "http".equals(at.getScheme()))) return false;
++        host = host.toLowerCase(Locale.ROOT);
++        return host.equals(mSite) || host.endsWith("." + mSite);
++    }
++}
+diff --git a/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebChromeClient.java b/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebChromeClient.java
+index 1b5c4c9..f30db80 100644
+--- a/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebChromeClient.java
++++ b/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebChromeClient.java
+@@ -10,6 +10,8 @@ import android.view.View;
+ import android.view.ViewGroup;
+ import android.webkit.ConsoleMessage;
+ import android.webkit.GeolocationPermissions;
++import android.webkit.JsPromptResult;
++import android.webkit.JsResult;
+ import android.webkit.PermissionRequest;
+ import android.webkit.ValueCallback;
+ import android.webkit.WebChromeClient;
+@@ -141,72 +143,44 @@ public class RNCWebChromeClient extends WebChromeClient implements LifecycleEven
+ 
+     @Override
+     public void onPermissionRequest(final PermissionRequest request) {
+-
+-        grantedPermissions = new ArrayList<>();
+-
+-        ArrayList<String> requestedAndroidPermissions = new ArrayList<>();
+-        for (String requestedResource : request.getResources()) {
+-            String androidPermission = null;
+-
+-            if (requestedResource.equals(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) {
+-                androidPermission = Manifest.permission.RECORD_AUDIO;
+-            } else if (requestedResource.equals(PermissionRequest.RESOURCE_VIDEO_CAPTURE)) {
+-                androidPermission = Manifest.permission.CAMERA;
+-            } else if(requestedResource.equals(PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID)) {
+-                if (mAllowsProtectedMedia) {
+-                  grantedPermissions.add(requestedResource);
+-                } else {
+-                  /**
+-                   * Legacy handling (Kept in case it was working under some conditions (given Android version or something))
+-                   *
+-                   * Try to ask user to grant permission using Activity.requestPermissions
+-                   *
+-                   * Find more details here: https://github.com/react-native-webview/react-native-webview/pull/2732
+-                   */
+-                  androidPermission = PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID;
+-                }            }
+-            // TODO: RESOURCE_MIDI_SYSEX, RESOURCE_PROTECTED_MEDIA_ID.
+-            if (androidPermission != null) {
+-                if (ContextCompat.checkSelfPermission(this.mWebView.getThemedReactContext(), androidPermission) == PackageManager.PERMISSION_GRANTED) {
+-                    grantedPermissions.add(requestedResource);
+-                } else {
+-                    requestedAndroidPermissions.add(androidPermission);
+-                }
+-            }
+-        }
+-
+-        // If all the permissions are already granted, send the response to the WebView synchronously
+-        if (requestedAndroidPermissions.isEmpty()) {
+-            request.grant(grantedPermissions.toArray(new String[0]));
+-            grantedPermissions = null;
+-            return;
+-        }
+-
+-        // Otherwise, ask to Android System for native permissions asynchronously
+-
+-        this.permissionRequest = request;
+-
+-        requestPermissions(requestedAndroidPermissions);
++        // ETHPAY-PATCH(R2-M2): a page never gets the camera, the microphone or a protected media id,
++        // and never makes the app show the OS permission dialog. EthPay's own scanner is the only camera.
++        request.deny();
+     }
+ 
+-
+     @Override
+     public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback callback) {
++        // ETHPAY-PATCH(R2-M2): no location for pages either (geolocation is off today; this keeps it off).
++        callback.invoke(origin, false, false);
++    }
+ 
+-        if (ContextCompat.checkSelfPermission(this.mWebView.getThemedReactContext(), Manifest.permission.ACCESS_FINE_LOCATION)
+-                != PackageManager.PERMISSION_GRANTED) {
++    // ETHPAY-PATCH(A4-M5): a page's own windows are EthPay's to show or not (EthpayPageDialogs), never WebView's.
++    @Override
++    public boolean onJsAlert(WebView view, String url, String message, JsResult result) {
++        this.mWebView.ethpayDialogs.ask(url, message, false, result);
++        return true;
++    }
+ 
+-            /*
+-             * Keep the trace of callback and origin for the async permission request
+-             */
+-            geolocationPermissionCallback = callback;
+-            geolocationPermissionOrigin = origin;
++    @Override
++    public boolean onJsConfirm(WebView view, String url, String message, JsResult result) {
++        this.mWebView.ethpayDialogs.ask(url, message, true, result);
++        return true;
++    }
+ 
+-            requestPermissions(Collections.singletonList(Manifest.permission.ACCESS_FINE_LOCATION));
++    // ETHPAY-PATCH(A4-M5): a page never gets a field to type in over the app: its prompt is answered null.
++    @Override
++    public boolean onJsPrompt(WebView view, String url, String message, String defaultValue, JsPromptResult result) {
++        result.cancel();
++        return true;
++    }
+ 
+-        } else {
+-            callback.invoke(origin, true, false);
+-        }
++    // ETHPAY-PATCH(A4-M5): "leave this page?" (the phone's words, none of the page's) only while the page is in front.
++    // Else the page is left without asking, as it always is on iOS.
++    @Override
++    public boolean onJsBeforeUnload(WebView view, String url, String message, JsResult result) {
++        if (this.mWebView.ethpayDialogs.inFront()) return super.onJsBeforeUnload(view, url, message, result);
++        result.confirm();
++        return true;
+     }
+ 
+     private PermissionAwareActivity getPermissionAwareActivity() {
+diff --git a/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java b/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java
+index 80c6803..f460cf1 100644
+--- a/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java
++++ b/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java
+@@ -58,6 +58,35 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+     RNCWebViewBridge fallbackBridge;
+     protected @Nullable
+     WebViewCompat.WebMessageListener bridgeListener = null;
++    // ETHPAY-PATCH(M6): this WebView has no wallet bridge (no WEB_MESSAGE_LISTENER).
++    boolean bridgeMissing = false;
++    // ETHPAY-PATCH(A4-M5): a page's own windows (alert, confirm).
++    final EthpayPageDialogs ethpayDialogs = new EthpayPageDialogs(this);
++    // ETHPAY-PATCH(R2-I1): an incognito WebView (EthPay's key guides) keeps nothing once it goes: the storage of the
++    // web origins its pages were on is deleted, and every cookie (the library removes cookies only when the next
++    // incognito WebView opens, and never the pages' storage).
++    boolean ethpayIncognito = false;
++    private final java.util.Set<String> ethpayOrigins = new java.util.HashSet<>();
++
++    void ethpayNoteOrigin(@Nullable String url) {
++        if (!ethpayIncognito || url == null) return;
++        android.net.Uri u = android.net.Uri.parse(url);
++        String scheme = u.getScheme();
++        String host = u.getHost();
++        if (host == null || !("https".equals(scheme) || "http".equals(scheme))) return;
++        int port = u.getPort();
++        boolean usual = port == -1 || ("https".equals(scheme) && port == 443) || ("http".equals(scheme) && port == 80);
++        ethpayOrigins.add(scheme + "://" + host.toLowerCase(java.util.Locale.ROOT) + (usual ? "" : ":" + port));
++    }
++
++    void ethpayForget() {
++        if (!ethpayIncognito) return;
++        android.webkit.WebStorage storage = android.webkit.WebStorage.getInstance();
++        for (String origin : ethpayOrigins) storage.deleteOrigin(origin);
++        ethpayOrigins.clear();
++        android.webkit.CookieManager.getInstance().removeAllCookies(null);
++        android.webkit.CookieManager.getInstance().flush();
++    }
+ 
+     /**
+      * android.webkit.WebChromeClient fundamentally does not support JS injection into frames other
+@@ -253,6 +282,11 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+             this.bridgeListener = new WebViewCompat.WebMessageListener() {
+               @Override
+               public void onPostMessage(@NonNull WebView view, @NonNull WebMessageCompat message, @NonNull Uri sourceOrigin, boolean isMainFrame, @NonNull JavaScriptReplyProxy replyProxy) {
++                // ETHPAY-PATCH(M6): only the top document speaks to the wallet; an iframe's message is dropped here.
++                if (!isMainFrame) return;
++                // ETHPAY-PATCH: only text. getData() throws on an ArrayBuffer (androidx.webkit 1.8+ passes them), on the UI
++                // thread with nothing to catch it: a page posting one would bring the app down (cross-lane review).
++                if (message.getType() != WebMessageCompat.TYPE_STRING) return;
+                 RNCWebView.this.onMessage(message.getData(), sourceOrigin.toString());
+               }
+             };
+@@ -264,10 +298,11 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+             );
+           }
+         } else {
+-          if (fallbackBridge == null) {
+-            fallbackBridge = new RNCWebViewBridge(webView);
+-            addJavascriptInterface(fallbackBridge, JAVASCRIPT_INTERFACE);
+-          }
++          // ETHPAY-PATCH(M6): without WEB_MESSAGE_LISTENER the sending frame cannot be known (addJavascriptInterface
++          // answers every frame as the top page's URL). No bridge at all: the provider tells the page it cannot connect,
++          // and the app is told after each load (RNCWebViewClient.onPageFinished, D60).
++          bridgeMissing = true;
++          android.util.Log.w("RNCWebView", "WEB_MESSAGE_LISTENER missing: wallet bridge off");
+         }
+         injectJavascriptObject();
+     }
+@@ -416,6 +451,7 @@ public class RNCWebView extends WebView implements LifecycleEventListener {
+ 
+     @Override
+     public void destroy() {
++        ethpayDialogs.close(); // ETHPAY-PATCH(A4-M5): no page's window outlives its page (the lock takes the browser away)
+         if (mWebChromeClient != null) {
+             mWebChromeClient.onHideCustomView();
+         }
+diff --git a/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewClient.java b/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewClient.java
+index 209b855..767bd36 100644
+--- a/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewClient.java
++++ b/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewClient.java
+@@ -49,6 +49,8 @@ public class RNCWebViewClient extends WebViewClient {
+     @Override
+     public void onPageFinished(WebView webView, String url) {
+         super.onPageFinished(webView, url);
++        // ETHPAY-PATCH(R2-I1)
++        ((RNCWebView) webView).ethpayNoteOrigin(url);
+         String cookies = CookieManager.getInstance().getCookie(url);
+         if (cookies != null) {
+             CookieManager.getInstance().flush();
+@@ -60,6 +62,10 @@ public class RNCWebViewClient extends WebViewClient {
+             reactWebView.callInjectedJavaScript();
+ 
+             emitFinishEvent(webView, url);
++
++            // ETHPAY-PATCH(M6, D60): no bridge on this WebView. The app is told by native code, under an address no
++            // page's message can carry (a page's is its frame's web origin), so it can ask the owner to update WebView.
++            if (reactWebView.bridgeMissing) reactWebView.onMessage("{\"type\":\"ethpay-no-bridge\"}", "ethpay:no-bridge");
+         }
+     }
+ 
+@@ -80,6 +86,8 @@ public class RNCWebViewClient extends WebViewClient {
+       mLastLoadFailed = false;
+ 
+       RNCWebView reactWebView = (RNCWebView) webView;
++      // ETHPAY-PATCH(R2-I1)
++      reactWebView.ethpayNoteOrigin(url);
+       reactWebView.callInjectedJavaScriptBeforeContentLoaded();
+     }
+ 
+diff --git a/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewManagerImpl.kt b/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewManagerImpl.kt
+index f83033b..776f0f7 100644
+--- a/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewManagerImpl.kt
++++ b/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewManagerImpl.kt
+@@ -17,11 +17,14 @@ import android.webkit.WebSettings
+ import android.webkit.WebView
+ import androidx.webkit.WebSettingsCompat
+ import androidx.webkit.WebViewFeature
++import com.facebook.react.bridge.Arguments
+ import com.facebook.react.bridge.ReadableArray
+ import com.facebook.react.bridge.ReadableMap
+ import com.facebook.react.common.MapBuilder
+ import com.facebook.react.common.build.ReactBuildConfig
+ import com.facebook.react.uimanager.ThemedReactContext
++import com.facebook.react.uimanager.UIManagerHelper
++import com.reactnativecommunity.webview.events.TopFileDownloadEvent
+ import org.json.JSONException
+ import org.json.JSONObject
+ import java.io.UnsupportedEncodingException
+@@ -91,48 +94,29 @@ class RNCWebViewManagerImpl(private val newArch: Boolean = false) {
+         if (ReactBuildConfig.DEBUG) {
+             WebView.setWebContentsDebuggingEnabled(true)
+         }
+-        webView.setDownloadListener(DownloadListener { url, userAgent, contentDisposition, mimetype, contentLength ->
+-            val module = webView.reactApplicationContext.getNativeModule(RNCWebViewModule::class.java) ?: return@DownloadListener
+-            val request: DownloadManager.Request = try {
+-                DownloadManager.Request(Uri.parse(url))
+-            } catch (e: IllegalArgumentException) {
+-                Log.w(TAG, "Unsupported URI, aborting download", e)
+-                return@DownloadListener
+-            }
+-            var fileName = URLUtil.guessFileName(url, contentDisposition, mimetype)
+-
+-            // Sanitize filename by replacing invalid characters with "_"
+-            fileName = fileName.replace(invalidCharRegex, "_")
+-
+-            val downloadMessage = "Downloading $fileName"
+-
+-            //Attempt to add cookie, if it exists
+-            var urlObj: URL? = null
++        // ETHPAY-PATCH(R2-L1, R2-L12): a page's download is never handed to DownloadManager: nothing is written to the
++        // public Downloads, and no cookie is replayed. JS is told, and decides what to say. (Same shape as iOS onFileDownload.)
++        // ETHPAY-PATCH(A2-L8): nothing a page sends may throw out of here: WebView does not catch it, and the app would go
++        // down. URLUtil.guessFileName throws on a bad escape in filename* (CVE-2026-130590, not fixed upstream).
++        webView.setDownloadListener(DownloadListener { url, _, contentDisposition, mimetype, contentLength ->
+             try {
+-                urlObj = URL(url)
+-                val baseUrl = urlObj.protocol + "://" + urlObj.host
+-                val cookie = CookieManager.getInstance().getCookie(baseUrl)
+-                request.addRequestHeader("Cookie", cookie)
+-            } catch (e: MalformedURLException) {
+-                Log.w(TAG, "Error getting cookie for DownloadManager", e)
+-            }
+-
+-            //Finish setting up request
+-            request.addRequestHeader("User-Agent", userAgent)
+-            request.setTitle(fileName)
+-            request.setDescription(downloadMessage)
+-            request.allowScanningByMediaScanner()
+-            request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+-            request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+-            module.setDownloadRequest(request)
+-            if (module.grantFileDownloaderPermissions(
+-                    getDownloadingMessageOrDefault(),
+-                    getLackPermissionToDownloadMessageOrDefault()
+-                )
+-            ) {
+-                module.downloadFile(
+-                    getDownloadingMessageOrDefault()
+-                )
++                val reactTag = RNCWebViewWrapper.getReactTagFromWebView(webView)
++                val event = Arguments.createMap()
++                event.putString("downloadUrl", url)
++                event.putString("mimeType", mimetype ?: "")
++                event.putDouble("contentLength", contentLength.toDouble())
++                // ETHPAY-PATCH(A4-L68): no name is read from a header over 1 KB. This is the UI thread, and the pattern in
++                // guessFileName takes time by the cube of the length (16 KB: some 14 s): a page could hold the whole app.
++                val fileName = if ((contentDisposition?.length ?: 0) > 1024) "" else
++                    try { URLUtil.guessFileName(url, contentDisposition, mimetype) } catch (e: Exception) { "" }
++                event.putString("fileName", fileName)
++                // The header as it came, for JS to spot an app file in it when no name could be read.
++                event.putString("contentDisposition", contentDisposition ?: "")
++                event.putString("pageUrl", webView.url ?: "")
++                UIManagerHelper.getEventDispatcherForReactTag(webView.themedReactContext, reactTag)
++                    ?.dispatchEvent(TopFileDownloadEvent(reactTag, event))
++            } catch (e: Exception) {
++                Log.w(TAG, "Download not reported", e)
+             }
+         })
+         return RNCWebViewWrapper(context, webView)
+@@ -268,6 +252,11 @@ class RNCWebViewManagerImpl(private val newArch: Boolean = false) {
+         viewWrapper.webView.setBasicAuthCredential(basicAuthCredential)
+     }
+ 
++    // ETHPAY-PATCH(A4-M5)
++    fun setPageDialogs(viewWrapper: RNCWebViewWrapper, names: ReadableMap?) {
++        viewWrapper.webView.ethpayDialogs.setNames(names)
++    }
++
+     fun onAfterUpdateTransaction(viewWrapper: RNCWebViewWrapper) {
+         mPendingSource?.let { source ->
+             loadSource(viewWrapper, source)
+@@ -277,6 +266,8 @@ class RNCWebViewManagerImpl(private val newArch: Boolean = false) {
+ 
+     fun onDropViewInstance(viewWrapper: RNCWebViewWrapper) {
+         val webView = viewWrapper.webView
++        // ETHPAY-PATCH(R2-I1): an incognito WebView keeps nothing once it goes.
++        webView.ethpayForget()
+         webView.themedReactContext.removeLifecycleEventListener(webView)
+         webView.cleanupCallbacksAndDestroy()
+         webView.mWebChromeClient = null
+@@ -468,6 +459,8 @@ class RNCWebViewManagerImpl(private val newArch: Boolean = false) {
+ 
+     fun setIncognito(viewWrapper: RNCWebViewWrapper, enabled: Boolean) {
+         val view = viewWrapper.webView
++        // ETHPAY-PATCH(R2-I1)
++        view.ethpayIncognito = enabled
+         // Don't do anything when incognito is disabled
+         if (!enabled) {
+             return;
+diff --git a/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewModuleImpl.java b/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewModuleImpl.java
+index 89b0aeb..19adfc3 100644
+--- a/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewModuleImpl.java
++++ b/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/RNCWebViewModuleImpl.java
+@@ -55,6 +55,13 @@ public class RNCWebViewModuleImpl implements ActivityEventListener {
+     public RNCWebViewModuleImpl(ReactApplicationContext context) {
+         mContext = context;
+         context.addActivityEventListener(this);
++        // ETHPAY-PATCH(R2-L10): photos and videos that builds before this one left in external files.
++        new Thread(() -> {
++            File dir = mContext.getExternalFilesDir(null);
++            File[] left = dir == null ? null : dir.listFiles((d, n) ->
++                (n.startsWith("image-") && n.endsWith(".jpg")) || (n.startsWith("video-") && n.endsWith(".mp4")));
++            if (left != null) for (File f : left) f.delete();
++        }).start();
+     }
+ 
+     @Override
+@@ -88,7 +95,7 @@ public class RNCWebViewModuleImpl implements ActivityEventListener {
+                     } else if (videoTaken) {
+                         mFilePathCallback.onReceiveValue(new Uri[]{getOutputUri(mOutputVideo)});
+                     } else {
+-                        mFilePathCallback.onReceiveValue(getSelectedFiles(data, resultCode));
++                        mFilePathCallback.onReceiveValue(ethpayForeign(getSelectedFiles(data, resultCode)));
+                     }
+                 }
+                 break;
+@@ -207,47 +214,44 @@ public class RNCWebViewModuleImpl implements ActivityEventListener {
+         return null;
+     }
+ 
++    // ETHPAY-PATCH(A4-L79): the app picked in the chooser may answer with any address, also of a file inside EthPay (its
++    // database, its cookies), which WebView would open with EthPay's rights and hand to the page. Only another app's
++    // content: goes on; nothing left is no file.
++    private @Nullable Uri[] ethpayForeign(@Nullable Uri[] picked) {
++        if (picked == null) return null;
++        ArrayList<Uri> foreign = new ArrayList<>();
++        for (Uri uri : picked) {
++            // Read again from its text, which is what WebView opens: the parts another app sent may say otherwise.
++            Uri at = uri == null ? null : Uri.parse(uri.toString());
++            if (at != null && "content".equals(at.getScheme()) && !ethpayOwn(at.getAuthority())) foreign.add(at);
++        }
++        return foreign.isEmpty() ? null : foreign.toArray(new Uri[0]);
++    }
++
++    private boolean ethpayOwn(@Nullable String authority) {
++        if (authority == null) return true;
++        // Android takes a user's number and "@" in front off before it looks for the provider.
++        String name = authority.substring(authority.lastIndexOf('@') + 1);
++        String self = mContext.getPackageName();
++        if (name.equals(self) || name.startsWith(self + ".")) return true;
++        android.content.pm.ProviderInfo provider = mContext.getPackageManager().resolveContentProvider(name, 0);
++        return provider != null && self.equals(provider.packageName);
++    }
++
+     public boolean startPhotoPickerIntent(final String[] acceptTypes, final boolean allowMultiple, final ValueCallback<Uri[]> callback, final boolean isCaptureEnabled) {
++        // ETHPAY-PATCH(R2-L10): a page's file input never opens the camera (capture or not): files are only picked,
++        // and nothing is written to the app's external files. isCaptureEnabled is ignored on purpose.
+         mFilePathCallback = callback;
+         Activity activity = mContext.getCurrentActivity();
+-
+-        ArrayList<Parcelable> extraIntents = new ArrayList<>();
+-        Intent photoIntent = null;
+-        if (!needsCameraPermission()) {
+-            if (acceptsImages(acceptTypes)) {
+-                photoIntent = getPhotoIntent();
+-                if (photoIntent != null) {
+-                    extraIntents.add(photoIntent);
+-                }
+-            }
+-            if (acceptsVideo(acceptTypes)) {
+-                Intent videoIntent = getVideoIntent();
+-                if (videoIntent != null) {
+-                    extraIntents.add(videoIntent);
+-                }
+-            }
+-        }
+-
+         Intent chooserIntent = new Intent(Intent.ACTION_CHOOSER);
+-        if (isCaptureEnabled) {
+-            chooserIntent = photoIntent;
++        chooserIntent.putExtra(Intent.EXTRA_INTENT, getFileChooserIntent(acceptTypes, allowMultiple));
++        if (activity != null && chooserIntent.resolveActivity(activity.getPackageManager()) != null) {
++            activity.startActivityForResult(chooserIntent, PICKER);
+         } else {
+-            Intent fileSelectionIntent = getFileChooserIntent(acceptTypes, allowMultiple);
+-
+-            chooserIntent.putExtra(Intent.EXTRA_INTENT, fileSelectionIntent);
+-            chooserIntent.putExtra(Intent.EXTRA_INITIAL_INTENTS, extraIntents.toArray(new Parcelable[]{}));
++            // The page's input is not left waiting forever (the original returned true without answering).
++            mFilePathCallback = null;
++            callback.onReceiveValue(null);
+         }
+-
+-        if (chooserIntent != null) {
+-            if (chooserIntent.resolveActivity(activity.getPackageManager()) != null) {
+-                activity.startActivityForResult(chooserIntent, PICKER);
+-            } else {
+-                Log.w("RNCWebViewModule", "there is no Activity to handle this Intent");
+-            }
+-        } else {
+-            Log.w("RNCWebViewModule", "there is no Camera permission");
+-        }
+-
+         return true;
+     }
+ 
+diff --git a/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/events/TopFileDownloadEvent.kt b/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/events/TopFileDownloadEvent.kt
+new file mode 100644
+index 0000000..674a51e
+--- /dev/null
++++ b/node_modules/react-native-webview/android/src/main/java/com/reactnativecommunity/webview/events/TopFileDownloadEvent.kt
+@@ -0,0 +1,24 @@
++package com.reactnativecommunity.webview.events
++
++import com.facebook.react.bridge.WritableMap
++import com.facebook.react.uimanager.events.Event
++import com.facebook.react.uimanager.events.RCTEventEmitter
++
++/**
++ * ETHPAY-PATCH(R2-L1): a page asked to download a file. Nothing is saved; JS decides what to tell the user.
++ */
++class TopFileDownloadEvent(viewId: Int, private val mEventData: WritableMap) : Event<TopFileDownloadEvent>(viewId) {
++  companion object {
++    const val EVENT_NAME = "topFileDownload"
++  }
++
++  override fun getEventName(): String = EVENT_NAME
++
++  override fun canCoalesce(): Boolean = false
++
++  override fun getCoalescingKey(): Short = 0
++
++  override fun dispatch(rctEventEmitter: RCTEventEmitter) {
++    rctEventEmitter.receiveEvent(viewTag, EVENT_NAME, mEventData)
++  }
++}
+diff --git a/node_modules/react-native-webview/android/src/main/res/xml/file_provider_paths.xml b/node_modules/react-native-webview/android/src/main/res/xml/file_provider_paths.xml
+index aba5f56..2d7a0e2 100644
+--- a/node_modules/react-native-webview/android/src/main/res/xml/file_provider_paths.xml
++++ b/node_modules/react-native-webview/android/src/main/res/xml/file_provider_paths.xml
+@@ -1,6 +1,5 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <paths>
+-  <external-path
+-    name="shared"
+-    path="." />
++  <!-- ETHPAY-PATCH(R2-L10): nothing is shared from external storage. -->
++  <cache-path name="none" path="rncwebview-none/" />
+ </paths>
+diff --git a/node_modules/react-native-webview/android/src/newarch/com/reactnativecommunity/webview/RNCWebViewManager.java b/node_modules/react-native-webview/android/src/newarch/com/reactnativecommunity/webview/RNCWebViewManager.java
+index fa8efb8..26c31e7 100644
+--- a/node_modules/react-native-webview/android/src/newarch/com/reactnativecommunity/webview/RNCWebViewManager.java
++++ b/node_modules/react-native-webview/android/src/newarch/com/reactnativecommunity/webview/RNCWebViewManager.java
+@@ -22,6 +22,7 @@ import com.reactnativecommunity.webview.events.TopLoadingFinishEvent;
+ import com.reactnativecommunity.webview.events.TopLoadingProgressEvent;
+ import com.reactnativecommunity.webview.events.TopLoadingStartEvent;
+ import com.reactnativecommunity.webview.events.TopMessageEvent;
++import com.reactnativecommunity.webview.events.TopFileDownloadEvent;
+ import com.reactnativecommunity.webview.events.TopOpenWindowEvent;
+ import com.reactnativecommunity.webview.events.TopRenderProcessGoneEvent;
+ import com.reactnativecommunity.webview.events.TopShouldStartLoadWithRequestEvent;
+@@ -112,6 +113,13 @@ public class RNCWebViewManager extends ViewGroupManager<RNCWebViewWrapper>
+         mRNCWebViewManagerImpl.setBasicAuthCredential(view, value);
+     }
+ 
++    // ETHPAY-PATCH(A4-M5)
++    @Override
++    @ReactProp(name = "pageDialogs")
++    public void setPageDialogs(RNCWebViewWrapper view, @Nullable ReadableMap value) {
++        mRNCWebViewManagerImpl.setPageDialogs(view, value);
++    }
++
+     @Override
+     @ReactProp(name = "cacheEnabled")
+     public void setCacheEnabled(RNCWebViewWrapper view, boolean value) {
+@@ -539,6 +547,7 @@ public class RNCWebViewManager extends ViewGroupManager<RNCWebViewWrapper>
+         export.put(TopRenderProcessGoneEvent.EVENT_NAME, MapBuilder.of("registrationName", "onRenderProcessGone"));
+         export.put(TopCustomMenuSelectionEvent.EVENT_NAME, MapBuilder.of("registrationName", "onCustomMenuSelection"));
+         export.put(TopOpenWindowEvent.EVENT_NAME, MapBuilder.of("registrationName", "onOpenWindow"));
++        export.put(TopFileDownloadEvent.EVENT_NAME, MapBuilder.of("registrationName", "onFileDownload")); // ETHPAY-PATCH(R2-L1)
+         return export;
+     }
+ 
+diff --git a/node_modules/react-native-webview/android/src/oldarch/com/reactnativecommunity/webview/RNCWebViewManager.java b/node_modules/react-native-webview/android/src/oldarch/com/reactnativecommunity/webview/RNCWebViewManager.java
+index 974337f..d570288 100644
+--- a/node_modules/react-native-webview/android/src/oldarch/com/reactnativecommunity/webview/RNCWebViewManager.java
++++ b/node_modules/react-native-webview/android/src/oldarch/com/reactnativecommunity/webview/RNCWebViewManager.java
+@@ -18,6 +18,7 @@ import com.reactnativecommunity.webview.events.TopLoadingFinishEvent;
+ import com.reactnativecommunity.webview.events.TopLoadingProgressEvent;
+ import com.reactnativecommunity.webview.events.TopLoadingStartEvent;
+ import com.reactnativecommunity.webview.events.TopMessageEvent;
++import com.reactnativecommunity.webview.events.TopFileDownloadEvent;
+ import com.reactnativecommunity.webview.events.TopOpenWindowEvent;
+ import com.reactnativecommunity.webview.events.TopRenderProcessGoneEvent;
+ import com.reactnativecommunity.webview.events.TopShouldStartLoadWithRequestEvent;
+@@ -87,6 +88,12 @@ public class RNCWebViewManager extends ViewGroupManager<RNCWebViewWrapper> {
+         mRNCWebViewManagerImpl.setBasicAuthCredential(view, value);
+     }
+ 
++    // ETHPAY-PATCH(A4-M5)
++    @ReactProp(name = "pageDialogs")
++    public void setPageDialogs(RNCWebViewWrapper view, @Nullable ReadableMap value) {
++        mRNCWebViewManagerImpl.setPageDialogs(view, value);
++    }
++
+     @ReactProp(name = "cacheEnabled")
+     public void setCacheEnabled(RNCWebViewWrapper view, boolean value) {
+         mRNCWebViewManagerImpl.setCacheEnabled(view, value);
+@@ -306,6 +313,7 @@ public class RNCWebViewManager extends ViewGroupManager<RNCWebViewWrapper> {
+         export.put(TopRenderProcessGoneEvent.EVENT_NAME, MapBuilder.of("registrationName", "onRenderProcessGone"));
+         export.put(TopCustomMenuSelectionEvent.EVENT_NAME, MapBuilder.of("registrationName", "onCustomMenuSelection"));
+         export.put(TopOpenWindowEvent.EVENT_NAME, MapBuilder.of("registrationName", "onOpenWindow"));
++        export.put(TopFileDownloadEvent.EVENT_NAME, MapBuilder.of("registrationName", "onFileDownload")); // ETHPAY-PATCH(R2-L1)
+         return export;
+     }
+ 
+diff --git a/node_modules/react-native-webview/apple/EthpayPageDialogs.h b/node_modules/react-native-webview/apple/EthpayPageDialogs.h
+new file mode 100644
+index 0000000..cc00bdc
+--- /dev/null
++++ b/node_modules/react-native-webview/apple/EthpayPageDialogs.h
+@@ -0,0 +1,41 @@
++#import <WebKit/WebKit.h>
++
++#if !TARGET_OS_OSX
++#import <UIKit/UIKit.h>
++
++NS_ASSUME_NONNULL_BEGIN
++
++/**
++ * ETHPAY-PATCH(A4-M5): the windows a page opens by itself (window.alert, confirm; prompt never opens one: see
++ * RNCWebViewImpl.m). The library showed them with no title, over whatever was on the screen: the wallet's sheets and
++ * the PIN sheet too.
++ *
++ * Whether one is shown is decided here, as it is asked for: the top document asks (no frame in it), it is of the site
++ * the app has named for this tab, and the page is what is in front (its tab not hidden, nothing presented over its
++ * screen, no other window with the keyboard, the app active). Its title is the app's, with that site's domain in it.
++ *
++ * Looked at again for half a second before it is refused: a wallet sheet may still be on its way down when its answer
++ * reaches the page, and the app names a site a moment after its page is shown. Refused: alert is over, confirm is "no".
++ * One shown is closed ("no") as soon as the app takes the name back (a wallet sheet, another tab, a blocked site, a page
++ * of another site) or the web view goes (the lock).
++ *
++ * Each call is answered once, always: WebKit throws when one is never answered, and when one is answered twice.
++ */
++@interface EthpayPageDialogs : NSObject
++
++/** `page`: the web view's own view. */
++- (instancetype)initWithPage:(UIView *)page;
++
++/** What the app says of this tab now: its site's domain (site), the title and the two buttons' words. No site: no window. */
++- (void)setNames:(nullable NSDictionary *)names;
++
++/** `asks`: a confirm, with a second button. */
++- (void)ask:(nullable NSString *)message from:(WKFrameInfo *)frame asks:(BOOL)asks answer:(void (^)(BOOL yes))answer;
++
++/** Closes the one on the screen, with "no" for its answer. */
++- (void)close;
++
++@end
++
++NS_ASSUME_NONNULL_END
++#endif // !TARGET_OS_OSX
+diff --git a/node_modules/react-native-webview/apple/EthpayPageDialogs.m b/node_modules/react-native-webview/apple/EthpayPageDialogs.m
+new file mode 100644
+index 0000000..e82ea0c
+--- /dev/null
++++ b/node_modules/react-native-webview/apple/EthpayPageDialogs.m
+@@ -0,0 +1,149 @@
++#import "EthpayPageDialogs.h"
++
++#if !TARGET_OS_OSX
++#import <React/RCTUtils.h>
++
++/** How often, and how far apart, it is looked at again. */
++static const NSInteger kLooks = 5;
++static const NSTimeInterval kLookSeconds = 0.1;
++/** No page's text is laid out past this many characters. */
++static const NSUInteger kLongest = 2000;
++
++@implementation EthpayPageDialogs {
++  __weak UIView *_page;
++  NSString *_site;
++  NSString *_title;
++  NSString *_ok;
++  NSString *_cancel;
++  // The one on the screen: its window, the window it lies over, and what answers it. None: all nil.
++  UIWindow *_window;
++  __weak UIWindow *_under;
++  void (^_answer)(BOOL yes);
++}
++
++- (instancetype)initWithPage:(UIView *)page
++{
++  if ((self = [super init])) {
++    _page = page;
++  }
++  return self;
++}
++
++- (void)dealloc
++{
++  [self close];
++}
++
++static NSString *textOf(NSDictionary *names, NSString *key)
++{
++  id value = names[key];
++  return [value isKindOfClass:[NSString class]] ? value : @"";
++}
++
++- (void)setNames:(NSDictionary *)names
++{
++  NSString *site = textOf(names, @"site");
++  if (![site isEqualToString:_site ?: @""]) [self close];
++  _site = site;
++  _title = textOf(names, @"title");
++  _ok = textOf(names, @"ok");
++  _cancel = textOf(names, @"cancel");
++}
++
++- (void)ask:(NSString *)message from:(WKFrameInfo *)frame asks:(BOOL)asks answer:(void (^)(BOOL))answer
++{
++  NSString *scheme = frame.securityOrigin.protocol.lowercaseString;
++  NSString *host = frame.securityOrigin.host.lowercaseString;
++  if (!frame.isMainFrame || host.length == 0 || !([scheme isEqualToString:@"https"] || [scheme isEqualToString:@"http"])) {
++    answer(NO);
++    return;
++  }
++  [self ask:message ofHost:host asks:asks answer:answer looks:kLooks];
++}
++
++- (void)ask:(NSString *)message ofHost:(NSString *)host asks:(BOOL)asks answer:(void (^)(BOOL))answer looks:(NSInteger)looks
++{
++  if ([self show:message ofHost:host asks:asks answer:answer]) return;
++  if (looks <= 0) {
++    answer(NO);
++    return;
++  }
++  // Keeps this object, and with it the answer, until it is given.
++  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kLookSeconds * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
++    [self ask:message ofHost:host asks:asks answer:answer looks:looks - 1];
++  });
++}
++
++- (BOOL)show:(NSString *)message ofHost:(NSString *)host asks:(BOOL)asks answer:(void (^)(BOOL))answer
++{
++  UIWindow *under = _page.window;
++  if (_answer || ![self named:host] || ![self inFront] || !under.windowScene) return NO;
++  NSString *said = message ?: @"";
++  if (said.length > kLongest) {
++    NSUInteger end = [said rangeOfComposedCharacterSequenceAtIndex:kLongest].location;
++    said = [[said substringToIndex:end] stringByAppendingString:@"…"];
++  }
++  UIAlertController *dialog = [UIAlertController alertControllerWithTitle:_title message:said preferredStyle:UIAlertControllerStyleAlert];
++  __weak EthpayPageDialogs *weak = self;
++  [dialog addAction:[UIAlertAction actionWithTitle:_ok style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
++    [weak end:YES];
++  }]];
++  if (asks) {
++    [dialog addAction:[UIAlertAction actionWithTitle:_cancel style:UIAlertActionStyleCancel handler:^(__unused UIAlertAction *action) {
++      [weak end:NO];
++    }]];
++  }
++  // A window of its own, as React Native's Alert has: presented over the page's own screen, it would keep the wallet's
++  // next sheet from being presented there.
++  UIWindow *window = [[UIWindow alloc] initWithWindowScene:under.windowScene];
++  window.rootViewController = [UIViewController new];
++  window.windowLevel = UIWindowLevelNormal + 1;
++  window.overrideUserInterfaceStyle = under.overrideUserInterfaceStyle;
++  _window = window;
++  _under = under;
++  _answer = [answer copy];
++  [window makeKeyAndVisible];
++  [window.rootViewController presentViewController:dialog animated:YES completion:nil];
++  return YES;
++}
++
++- (void)close
++{
++  [self end:NO];
++}
++
++- (void)end:(BOOL)yes
++{
++  void (^answer)(BOOL) = _answer;
++  if (!answer) return;
++  _answer = nil;
++  _window.hidden = YES;
++  _window.windowScene = nil;
++  _window = nil;
++  [_under makeKeyWindow];
++  _under = nil;
++  answer(yes);
++}
++
++/** Whether the document that asks is of the site named, or under it. */
++- (BOOL)named:(NSString *)host
++{
++  if (_site.length == 0) return NO;
++  return [host isEqualToString:_site] || [host hasSuffix:[@"." stringByAppendingString:_site]];
++}
++
++/** The page is what the owner is looking at: nothing of the wallet's or the phone's over it, and its tab in front. */
++- (BOOL)inFront
++{
++  UIView *page = _page;
++  if (page.window.windowScene.activationState != UISceneActivationStateForegroundActive) return NO;
++  for (UIView *view = page; view; view = view.superview) {
++    if (view.hidden || view.alpha < 0.01) return NO;
++  }
++  // The screen on top in the window that has the keyboard: the one the page is in, with nothing presented over it.
++  UIView *top = RCTPresentedViewController().view;
++  return top != nil && [page isDescendantOfView:top];
++}
++
++@end
++#endif // !TARGET_OS_OSX
+diff --git a/node_modules/react-native-webview/apple/RNCWebView.mm b/node_modules/react-native-webview/apple/RNCWebView.mm
+index 2be7877..76e9184 100644
+--- a/node_modules/react-native-webview/apple/RNCWebView.mm
++++ b/node_modules/react-native-webview/apple/RNCWebView.mm
+@@ -389,6 +389,17 @@ - (void)updateProps:(Props::Shared const &)props oldProps:(Props::Shared const &
+         }];
+     }
+ 
++    // ETHPAY-PATCH(A4-M5): what the app says of this tab for a page's own windows.
++    // (Field by field: the generated struct has no == on iOS.)
++    if (oldViewProps.pageDialogs.site != newViewProps.pageDialogs.site || oldViewProps.pageDialogs.title != newViewProps.pageDialogs.title || oldViewProps.pageDialogs.ok != newViewProps.pageDialogs.ok || oldViewProps.pageDialogs.cancel != newViewProps.pageDialogs.cancel) {
++        [_view setPageDialogs: @{
++            @"site": RCTNSStringFromString(newViewProps.pageDialogs.site),
++            @"title": RCTNSStringFromString(newViewProps.pageDialogs.title),
++            @"ok": RCTNSStringFromString(newViewProps.pageDialogs.ok),
++            @"cancel": RCTNSStringFromString(newViewProps.pageDialogs.cancel)
++        }];
++    }
++
+ #if !TARGET_OS_OSX
+     if (oldViewProps.contentInsetAdjustmentBehavior != newViewProps.contentInsetAdjustmentBehavior) {
+         if (newViewProps.contentInsetAdjustmentBehavior == RNCWebViewContentInsetAdjustmentBehavior::Never) {
+diff --git a/node_modules/react-native-webview/apple/RNCWebViewImpl.h b/node_modules/react-native-webview/apple/RNCWebViewImpl.h
+index 1f637c1..ba26b7d 100644
+--- a/node_modules/react-native-webview/apple/RNCWebViewImpl.h
++++ b/node_modules/react-native-webview/apple/RNCWebViewImpl.h
+@@ -108,6 +108,7 @@ shouldStartLoadForRequest:(NSMutableDictionary<NSString *, id> *)request
+ @property (nonatomic, assign) BOOL ignoreSilentHardwareSwitch;
+ @property (nonatomic, copy) NSString * _Nullable allowingReadAccessToURL;
+ @property (nonatomic, copy) NSDictionary * _Nullable basicAuthCredential;
++@property (nonatomic, copy) NSDictionary * _Nullable pageDialogs; // ETHPAY-PATCH(A4-M5)
+ @property (nonatomic, assign) BOOL pullToRefreshEnabled;
+ @property (nonatomic, assign) BOOL refreshControlLightMode;
+ @property (nonatomic, assign) BOOL enableApplePay;
+diff --git a/node_modules/react-native-webview/apple/RNCWebViewImpl.m b/node_modules/react-native-webview/apple/RNCWebViewImpl.m
+index 3890426..3773b2b 100644
+--- a/node_modules/react-native-webview/apple/RNCWebViewImpl.m
++++ b/node_modules/react-native-webview/apple/RNCWebViewImpl.m
+@@ -9,6 +9,7 @@
+ #import <React/RCTConvert.h>
+ #import <React/RCTAutoInsetsProtocol.h>
+ #import "RNCWKProcessPoolManager.h"
++#import "EthpayPageDialogs.h" // ETHPAY-PATCH(A4-M5)
+ #if !TARGET_OS_OSX
+ #import <UIKit/UIKit.h>
+ #else
+@@ -152,12 +153,20 @@ @implementation RNCWebViewImpl
+ #if defined(__IPHONE_OS_VERSION_MAX_ALLOWED) && __IPHONE_OS_VERSION_MAX_ALLOWED >= 130000 /* __IPHONE_13_0 */
+   BOOL _savedAutomaticallyAdjustsScrollIndicatorInsets;
+ #endif
++#if !TARGET_OS_OSX
++  // ETHPAY-PATCH(A4-M5): a page's own windows (alert, confirm).
++  EthpayPageDialogs *_ethpayDialogs;
++#endif // !TARGET_OS_OSX
++  // ETHPAY-PATCH(A2-L20, D115): the address of the main frame's response allowed for the navigation on its way (see
++  // didCommitNavigation). nil when none is known.
++  NSString *_ethpayResponseURL;
+ }
+ 
+ - (instancetype)initWithFrame:(CGRect)frame
+ {
+   if ((self = [super initWithFrame:frame])) {
+ #if !TARGET_OS_OSX
++    _ethpayDialogs = [[EthpayPageDialogs alloc] initWithPage:self]; // ETHPAY-PATCH(A4-M5)
+     super.backgroundColor = [UIColor clearColor];
+ #else
+     super.backgroundColor = [RCTUIColor clearColor];
+@@ -512,8 +521,20 @@ - (WKWebViewConfiguration *)setUpWkWebViewConfig
+   return wkWebViewConfig;
+ }
+ 
++#if !TARGET_OS_OSX
++// ETHPAY-PATCH(A4-M5): what the app says of this tab for a page's own windows.
++- (void)setPageDialogs:(NSDictionary *)pageDialogs
++{
++  _pageDialogs = [pageDialogs copy];
++  [_ethpayDialogs setNames:_pageDialogs];
++}
++#endif // !TARGET_OS_OSX
++
+ - (void)didMoveToWindow
+ {
++#if !TARGET_OS_OSX
++  if (self.window == nil) [_ethpayDialogs close]; // ETHPAY-PATCH(A4-M5): another screen has taken the browser's place
++#endif // !TARGET_OS_OSX
+   if (self.window != nil && _webView == nil) {
+     WKWebViewConfiguration *wkWebViewConfig = [self setUpWkWebViewConfig];
+     _webView = [[RNCWKWebView alloc] initWithFrame:self.bounds configuration: wkWebViewConfig];
+@@ -627,6 +648,11 @@ - (void)destroyWebView
+ - (void)removeFromSuperview
+ #endif
+ {
++#if !TARGET_OS_OSX
++  // ETHPAY-PATCH(A4-M5): no page's window outlives its page (the lock takes the browser away). The names stay: this view
++  // may be used again, and React Native then tells only what differs from the setting it had last (RNCWebView.mm, _props).
++  [_ethpayDialogs close];
++#endif // !TARGET_OS_OSX
+   if (_webView) {
+     [_webView.configuration.userContentController removeScriptMessageHandlerForName:HistoryShimName];
+     [_webView.configuration.userContentController removeScriptMessageHandlerForName:MessageHandlerName];
+@@ -790,16 +816,25 @@ - (void)userContentController:(WKUserContentController *)userContentController
+       didReceiveScriptMessage:(WKScriptMessage *)message
+ {
+   if ([message.name isEqualToString:HistoryShimName]) {
++    if (!message.frameInfo.isMainFrame) return;   // ETHPAY-PATCH(M6): an iframe cannot fake a finished load (see M5)
++    // ETHPAY-PATCH: only text. A page's postMessage(undefined) gives a nil body, and nil in a dictionary literal throws
++    // on the main thread with nothing to catch it: the app would go down (cross-lane review).
++    if (![message.body isKindOfClass:[NSString class]]) return;
+     if (_onLoadingFinish) {
+       NSMutableDictionary<NSString *, id> *event = [self baseEvent];
+       [event addEntriesFromDictionary: @{@"navigationType": message.body}];
++      // ETHPAY-PATCH(A2-M11): the address of the document that changed its history. The web view's own is that of a
++      // load still on its way, which the page may have started and stopped itself.
++      [event addEntriesFromDictionary: @{@"url": message.frameInfo.request.URL.absoluteString ?: @""}];
+       _onLoadingFinish(event);
+     }
+   } else if ([message.name isEqualToString:MessageHandlerName]) {
++    if (!message.frameInfo.isMainFrame) return;   // ETHPAY-PATCH(M6): only the top document speaks to the wallet
++    if (![message.body isKindOfClass:[NSString class]]) return;   // ETHPAY-PATCH: only text (a nil body would throw, as above)
+     if (_onMessage) {
+       NSMutableDictionary<NSString *, id> *event = [self baseEvent];
+       [event addEntriesFromDictionary: @{@"data": message.body}];
+-      [event addEntriesFromDictionary: @{@"url": message.frameInfo.request.URL.absoluteString}];
++      [event addEntriesFromDictionary: @{@"url": message.frameInfo.request.URL.absoluteString ?: @""}];   // ETHPAY-PATCH(A2-M11): a missing address goes as "" (the app refuses it); nil would throw
+       _onMessage(event);
+     }
+   }
+@@ -880,7 +915,9 @@ - (void)visitSource
+     // passing the redirect urls back here, so we ignore them if trying to load
+     // the same url. We'll expose a call to 'reload' to allow a user to load
+     // the existing page.
+-    if ([request.URL isEqual:webView.URL]) {
++    // ETHPAY-PATCH(A4-L11): the address of the page shown, not webView.URL: that is the one the page is going to by
++    // itself, as soon as it sets off, and it may stop again. What the owner had opened then was not opened at all.
++    if ([request.URL isEqual:webView.backForwardList.currentItem.URL]) {
+       return;
+     }
+     if (!request.URL) {
+@@ -1216,11 +1253,10 @@ - (void)                    webView:(WKWebView *)webView
+ - (void)webView:(WKWebView *)webView runJavaScriptAlertPanelWithMessage:(NSString *)message initiatedByFrame:(WKFrameInfo *)frame completionHandler:(void (^)(void))completionHandler
+ {
+ #if !TARGET_OS_OSX
+-  UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"" message:message preferredStyle:UIAlertControllerStyleAlert];
+-  [alert addAction:[UIAlertAction actionWithTitle:@"Ok" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
++  // ETHPAY-PATCH(A4-M5): EthPay's to show or not (EthpayPageDialogs).
++  [_ethpayDialogs ask:message from:frame asks:NO answer:^(__unused BOOL yes) {
+     completionHandler();
+-  }]];
+-  [[self topViewController] presentViewController:alert animated:YES completion:NULL];
++  }];
+ #else
+   NSAlert *alert = [[NSAlert alloc] init];
+   [alert setMessageText:message];
+@@ -1235,14 +1271,8 @@ - (void)webView:(WKWebView *)webView runJavaScriptAlertPanelWithMessage:(NSStrin
+  */
+ - (void)webView:(WKWebView *)webView runJavaScriptConfirmPanelWithMessage:(NSString *)message initiatedByFrame:(WKFrameInfo *)frame completionHandler:(void (^)(BOOL))completionHandler{
+ #if !TARGET_OS_OSX
+-  UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"" message:message preferredStyle:UIAlertControllerStyleAlert];
+-  [alert addAction:[UIAlertAction actionWithTitle:@"Ok" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+-    completionHandler(YES);
+-  }]];
+-  [alert addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:^(__unused UIAlertAction *action) {
+-    completionHandler(NO);
+-  }]];
+-  [[self topViewController] presentViewController:alert animated:YES completion:NULL];
++  // ETHPAY-PATCH(A4-M5): EthPay's to show or not (EthpayPageDialogs).
++  [_ethpayDialogs ask:message from:frame asks:YES answer:completionHandler];
+ #else
+   NSAlert *alert = [[NSAlert alloc] init];
+   [alert setMessageText:message];
+@@ -1260,20 +1290,8 @@ - (void)webView:(WKWebView *)webView runJavaScriptConfirmPanelWithMessage:(NSStr
+  */
+ - (void)webView:(WKWebView *)webView runJavaScriptTextInputPanelWithPrompt:(NSString *)prompt defaultText:(NSString *)defaultText initiatedByFrame:(WKFrameInfo *)frame completionHandler:(void (^)(NSString *))completionHandler{
+ #if !TARGET_OS_OSX
+-  UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"" message:prompt preferredStyle:UIAlertControllerStyleAlert];
+-  [alert addTextFieldWithConfigurationHandler:^(UITextField *textField) {
+-    textField.text = defaultText;
+-  }];
+-  UIAlertAction *okAction = [UIAlertAction actionWithTitle:@"Ok" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+-    completionHandler([[alert.textFields lastObject] text]);
+-  }];
+-  [alert addAction:okAction];
+-  UIAlertAction *cancelAction = [UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:^(__unused UIAlertAction *action) {
+-    completionHandler(nil);
+-  }];
+-  [alert addAction:cancelAction];
+-  alert.preferredAction = okAction;
+-  [[self topViewController] presentViewController:alert animated:YES completion:NULL];
++  // ETHPAY-PATCH(A4-M5): a page never gets a field to type in over the app: its prompt is answered null.
++  completionHandler(nil);
+ #else
+   NSAlert *alert = [[NSAlert alloc] init];
+   [alert setMessageText:prompt];
+@@ -1488,6 +1506,10 @@ - (void)                    webView:(WKWebView *)webView
+     }
+   }
+ 
++  // ETHPAY-PATCH(A2-L20, D115): the main frame's response that is let through is the document that commits next.
++  if (navigationResponse.forMainFrame) {
++    _ethpayResponseURL = policy == WKNavigationResponsePolicyAllow ? navigationResponse.response.URL.absoluteString : nil;
++  }
+   decisionHandler(policy);
+ }
+ 
+@@ -1575,6 +1597,36 @@ -(void)appWillResignActive
+   }
+ }
+ 
++// ETHPAY-PATCH(A2-L20, D115): a navigation starts (main frame only): what was known of the one before is forgotten.
++- (void)webView:(WKWebView *)webView
++didStartProvisionalNavigation:(WKNavigation *)navigation
++{
++  _ethpayResponseURL = nil;
++}
++
++// ETHPAY-PATCH(A2-L20, D115): another document is shown in the web view (its commit), before its load ends. Reported
++// as a start that carries mainDocumentURL, which no other start of the library's does: the app names the tab after it
++// (src/app/web.tsx, onCommitted) and counts no load. With no address there is nothing to name, and nothing is sent.
++// The address is that of the back-forward list's current item, the document committed. Not first the response's
++// (decidePolicyForNavigationResponse): a page's Service Worker can answer with what it fetched from another site, and
++// the response then carries that site's address (A4-I198). Nor webView.URL: while the app's own next load (a bookmark
++// tapped) waits for its decision, it is already that load's address. Those two only when the one before is missing.
++- (void)webView:(WKWebView *)webView
++didCommitNavigation:(WKNavigation *)navigation
++{
++  NSString *shown = webView.backForwardList.currentItem.URL.absoluteString ?: _ethpayResponseURL ?: webView.URL.absoluteString;
++  _ethpayResponseURL = nil;
++  if (!_onLoadingStart || shown.length == 0) return;
++  NSMutableDictionary<NSString *, id> *event = [self baseEvent];
++  [event addEntriesFromDictionary: @{
++    @"url": shown,
++    @"loading": @YES,
++    @"navigationType": @"other",
++    @"mainDocumentURL": shown
++  }];
++  _onLoadingStart(event);
++}
++
+ /**
+  * Called when the navigation is complete.
+  * @see https://fburl.com/rtys6jlb
+diff --git a/node_modules/react-native-webview/apple/RNCWebViewManager.mm b/node_modules/react-native-webview/apple/RNCWebViewManager.mm
+index a510ffd..6b8795e 100644
+--- a/node_modules/react-native-webview/apple/RNCWebViewManager.mm
++++ b/node_modules/react-native-webview/apple/RNCWebViewManager.mm
+@@ -80,6 +80,7 @@ - (RNCView *)view
+ RCT_EXPORT_VIEW_PROPERTY(allowsLinkPreview, BOOL)
+ RCT_EXPORT_VIEW_PROPERTY(allowingReadAccessToURL, NSString)
+ RCT_EXPORT_VIEW_PROPERTY(basicAuthCredential, NSDictionary)
++RCT_EXPORT_VIEW_PROPERTY(pageDialogs, NSDictionary) // ETHPAY-PATCH(A4-M5)
+ 
+ #if defined(__IPHONE_OS_VERSION_MAX_ALLOWED) && __IPHONE_OS_VERSION_MAX_ALLOWED >= 110000 /* __IPHONE_11_0 */
+ RCT_EXPORT_VIEW_PROPERTY(contentInsetAdjustmentBehavior, UIScrollViewContentInsetAdjustmentBehavior)
+diff --git a/node_modules/react-native-webview/lib/WebViewTypes.d.ts b/node_modules/react-native-webview/lib/WebViewTypes.d.ts
+index f666e81..5665716 100644
+--- a/node_modules/react-native-webview/lib/WebViewTypes.d.ts
++++ b/node_modules/react-native-webview/lib/WebViewTypes.d.ts
+@@ -1113,6 +1113,12 @@ export interface WebViewSharedProps extends ViewProps {
+      * An object that specifies the credentials of a user to be used for basic authentication.
+      */
+     basicAuthCredential?: BasicAuthCredential;
++    /**
++     * ETHPAY-PATCH(A4-M5): what a page's own windows (alert, confirm) may be shown as now: `site`, the registrable domain
++     * of the page this web view shows, the `title` they get and their buttons' words. Without a site none is shown (alert
++     * is over, confirm is "no"), and one on the screen is closed. A page's prompt is never shown.
++     */
++    pageDialogs?: Readonly<{ site: string; title: string; ok: string; cancel: string }>;
+     /**
+      * Inject a JavaScript object to be accessed as a JSON string via JavaScript in the WebView.
+      */
+diff --git a/node_modules/react-native-webview/src/RNCWebViewNativeComponent.ts b/node_modules/react-native-webview/src/RNCWebViewNativeComponent.ts
+index ca3af15..9601a44 100644
+--- a/node_modules/react-native-webview/src/RNCWebViewNativeComponent.ts
++++ b/node_modules/react-native-webview/src/RNCWebViewNativeComponent.ts
+@@ -234,6 +234,13 @@ export interface NativeProps extends ViewProps {
+     username: string;
+     password: string;
+   }>;
++  // ETHPAY-PATCH(A4-M5)
++  pageDialogs?: Readonly<{
++    site: string;
++    title: string;
++    ok: string;
++    cancel: string;
++  }>;
+   cacheEnabled?: WithDefault<boolean, true>;
+   incognito?: boolean;
+   injectedJavaScript?: string;
+diff --git a/node_modules/react-native-webview/src/WebViewTypes.ts b/node_modules/react-native-webview/src/WebViewTypes.ts
+index 4e7247f..5e07feb 100644
+--- a/node_modules/react-native-webview/src/WebViewTypes.ts
++++ b/node_modules/react-native-webview/src/WebViewTypes.ts
+@@ -1344,6 +1344,13 @@ export interface WebViewSharedProps extends ViewProps {
+    */
+   basicAuthCredential?: BasicAuthCredential;
+ 
++  /**
++   * ETHPAY-PATCH(A4-M5): what a page's own windows (alert, confirm) may be shown as now: `site`, the registrable domain
++   * of the page this web view shows, the `title` they get and their buttons' words. Without a site none is shown (alert
++   * is over, confirm is "no"), and one on the screen is closed. A page's prompt is never shown.
++   */
++  pageDialogs?: Readonly<{ site: string; title: string; ok: string; cancel: string }>;
++
+   /**
+    * Inject a JavaScript object to be accessed as a JSON string via JavaScript in the WebView.
+    */

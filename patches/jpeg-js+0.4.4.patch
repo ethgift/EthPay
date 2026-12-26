@@ -1,0 +1,151 @@
+diff --git a/node_modules/jpeg-js/index.d.ts b/node_modules/jpeg-js/index.d.ts
+index adbdd4b..a0fc307 100644
+--- a/node_modules/jpeg-js/index.d.ts
++++ b/node_modules/jpeg-js/index.d.ts
+@@ -10,7 +10,7 @@ type UintArrRet = RawImageData<Uint8Array>;
+ type ImageData = BufferRet | UintArrRet;
+ type BufferLike = Buffer | Uint8Array | ArrayLike<number> | Iterable<number> | ArrayBuffer;
+ 
+-export declare function encode(imgData: RawImageData<BufferLike> & {comments?: string[]}, quality?: number): BufferRet
++export declare function encode(imgData: RawImageData<BufferLike> & {comments?: string[]}, quality?: number): UintArrRet
+ 
+ export declare function decode(
+   jpegData: BufferLike,
+@@ -21,6 +21,8 @@ export declare function decode(
+     tolerantDecoding?: boolean;
+     maxResolutionInMP?: number;
+     maxMemoryUsageInMB?: number;
++    /** EthPay: a Date.now() time past which decoding throws. */
++    deadline?: number;
+   },
+ ): UintArrRet & {comments?: string[]};
+ export declare function decode(
+diff --git a/node_modules/jpeg-js/lib/decoder.js b/node_modules/jpeg-js/lib/decoder.js
+index 1982481..d484689 100644
+--- a/node_modules/jpeg-js/lib/decoder.js
++++ b/node_modules/jpeg-js/lib/decoder.js
+@@ -303,11 +303,14 @@ var JpegImage = (function jpegImage() {
+       if (componentsLength == 1) {
+         component = components[0];
+         for (n = 0; n < resetInterval; n++) {
++          // EthPay: a picture made to be slow is given up on (opts.deadline, a Date.now() time).
++          if ((n & 255) === 0 && opts.deadline !== undefined && Date.now() > opts.deadline) throw new Error('jpeg-js: deadline passed');
+           decodeBlock(component, decodeFn, mcu);
+           mcu++;
+         }
+       } else {
+         for (n = 0; n < resetInterval; n++) {
++          if ((n & 255) === 0 && opts.deadline !== undefined && Date.now() > opts.deadline) throw new Error('jpeg-js: deadline passed');
+           for (i = 0; i < componentsLength; i++) {
+             component = components[i];
+             h = component.h;
+@@ -354,7 +357,12 @@ var JpegImage = (function jpegImage() {
+     return offset - startOffset;
+   }
+ 
+-  function buildComponentData(frame, component) {
++  // EthPay: the deadline is also checked after the scans (IDCT, colour) and between segments (review of the fixes, C5-1).
++  function passed(opts) {
++    if (opts && opts.deadline !== undefined && Date.now() > opts.deadline) throw new Error('jpeg-js: deadline passed');
++  }
++
++  function buildComponentData(frame, component, opts) {
+     var lines = [];
+     var blocksPerLine = component.blocksPerLine;
+     var blocksPerColumn = component.blocksPerColumn;
+@@ -526,6 +534,7 @@ var JpegImage = (function jpegImage() {
+ 
+     var i, j;
+     for (var blockRow = 0; blockRow < blocksPerColumn; blockRow++) {
++      if ((blockRow & 3) === 0) passed(opts);
+       var scanLine = blockRow << 3;
+       for (i = 0; i < 8; i++)
+         lines.push(new Uint8Array(samplesPerLine));
+@@ -633,6 +642,7 @@ var JpegImage = (function jpegImage() {
+ 
+       fileMarker = readUint16();
+       while (fileMarker != 0xFFD9) { // EOI (End of image)
++        passed(this.opts);
+         var i, j, l;
+         switch(fileMarker) {
+           case 0xFF00: break;
+@@ -866,7 +876,7 @@ var JpegImage = (function jpegImage() {
+       for (var i = 0; i < frame.componentsOrder.length; i++) {
+         var component = frame.components[frame.componentsOrder[i]];
+         this.components.push({
+-          lines: buildComponentData(frame, component),
++          lines: buildComponentData(frame, component, this.opts),
+           scaleX: component.h / frame.maxH,
+           scaleY: component.v / frame.maxV
+         });
+@@ -888,6 +898,7 @@ var JpegImage = (function jpegImage() {
+         case 1:
+           component1 = this.components[0];
+           for (y = 0; y < height; y++) {
++            if ((y & 15) === 0) passed(this.opts);
+             component1Line = component1.lines[0 | (y * component1.scaleY * scaleY)];
+             for (x = 0; x < width; x++) {
+               Y = component1Line[0 | (x * component1.scaleX * scaleX)];
+@@ -901,6 +912,7 @@ var JpegImage = (function jpegImage() {
+           component1 = this.components[0];
+           component2 = this.components[1];
+           for (y = 0; y < height; y++) {
++            if ((y & 15) === 0) passed(this.opts);
+             component1Line = component1.lines[0 | (y * component1.scaleY * scaleY)];
+             component2Line = component2.lines[0 | (y * component2.scaleY * scaleY)];
+             for (x = 0; x < width; x++) {
+@@ -924,6 +936,7 @@ var JpegImage = (function jpegImage() {
+           component2 = this.components[1];
+           component3 = this.components[2];
+           for (y = 0; y < height; y++) {
++            if ((y & 15) === 0) passed(this.opts);
+             component1Line = component1.lines[0 | (y * component1.scaleY * scaleY)];
+             component2Line = component2.lines[0 | (y * component2.scaleY * scaleY)];
+             component3Line = component3.lines[0 | (y * component3.scaleY * scaleY)];
+@@ -964,6 +977,7 @@ var JpegImage = (function jpegImage() {
+           component3 = this.components[2];
+           component4 = this.components[3];
+           for (y = 0; y < height; y++) {
++            if ((y & 15) === 0) passed(this.opts);
+             component1Line = component1.lines[0 | (y * component1.scaleY * scaleY)];
+             component2Line = component2.lines[0 | (y * component2.scaleY * scaleY)];
+             component3Line = component3.lines[0 | (y * component3.scaleY * scaleY)];
+@@ -1005,6 +1019,7 @@ var JpegImage = (function jpegImage() {
+       switch (this.components.length) {
+         case 1:
+           for (y = 0; y < height; y++) {
++            if ((y & 15) === 0) passed(this.opts);
+             for (x = 0; x < width; x++) {
+               Y = data[i++];
+ 
+@@ -1019,6 +1034,7 @@ var JpegImage = (function jpegImage() {
+           break;
+         case 3:
+           for (y = 0; y < height; y++) {
++            if ((y & 15) === 0) passed(this.opts);
+             for (x = 0; x < width; x++) {
+               R = data[i++];
+               G = data[i++];
+@@ -1035,6 +1051,7 @@ var JpegImage = (function jpegImage() {
+           break;
+         case 4:
+           for (y = 0; y < height; y++) {
++            if ((y & 15) === 0) passed(this.opts);
+             for (x = 0; x < width; x++) {
+               C = data[i++];
+               M = data[i++];
+diff --git a/node_modules/jpeg-js/lib/encoder.js b/node_modules/jpeg-js/lib/encoder.js
+index fdbc184..dacfbaa 100644
+--- a/node_modules/jpeg-js/lib/encoder.js
++++ b/node_modules/jpeg-js/lib/encoder.js
+@@ -728,8 +728,8 @@ function JPEGEncoder(quality) {
+ 	
+ 			writeWord(0xFFD9); //EOI
+ 
+-			if (typeof module === 'undefined') return new Uint8Array(byteout);
+-      return Buffer.from(byteout);
++			// EthPay: always a Uint8Array (React Native has no global Buffer).
++			return new Uint8Array(byteout);
+ 
+ 			var jpegDataUri = 'data:image/jpeg;base64,' + btoa(byteout.join(''));
+ 			

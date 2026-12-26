@@ -1,0 +1,19 @@
+diff --git a/node_modules/expo-notifications/android/src/main/java/expo/modules/notifications/notifications/presentation/builders/ExpoNotificationBuilder.kt b/node_modules/expo-notifications/android/src/main/java/expo/modules/notifications/notifications/presentation/builders/ExpoNotificationBuilder.kt
+index 769b552..dcfcb3b 100644
+--- a/node_modules/expo-notifications/android/src/main/java/expo/modules/notifications/notifications/presentation/builders/ExpoNotificationBuilder.kt
++++ b/node_modules/expo-notifications/android/src/main/java/expo/modules/notifications/notifications/presentation/builders/ExpoNotificationBuilder.kt
+@@ -97,6 +97,14 @@ open class ExpoNotificationBuilder(
+ 
+     val content = notificationContent
+ 
++    // ETHPAY-PATCH(A2-L55, D125): a notification whose data says lockScreen "secret" is never shown on a secure lock
++    // screen, not even as the app's name (src/wallet/phoneNotice.ts, HIDDEN_ON_LOCK_SCREEN). Per notification: Android
++    // keeps no lock-screen setting a channel is made with by an app, and expo-notifications sets no visibility of its
++    // own (NotificationCompat's default is PRIVATE: the whole notification above the lock screen on most phones).
++    if (content.body?.optString("lockScreen") == "secret") {
++      builder.setVisibility(NotificationCompat.VISIBILITY_SECRET)
++    }
++
+     builder.setAutoCancel(content.isAutoDismiss)
+     builder.setOngoing(content.isSticky)
+ 

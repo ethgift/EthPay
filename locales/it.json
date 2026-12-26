@@ -1,0 +1,8 @@
+{
+  "ios": {
+    "NSCameraUsageDescription": "EthPay usa la fotocamera per scansionare i codici QR e per fare una foto o un video per un sito aperto nel suo browser.",
+    "NSMicrophoneUsageDescription": "EthPay usa il microfono per registrare l’audio di un video che fai per un sito aperto nel suo browser.",
+    "NSFaceIDUsageDescription": "EthPay usa Face ID per sbloccare l’app e per confermare i pagamenti e le altre operazioni importanti.",
+    "NSPhotoLibraryUsageDescription": "EthPay usa le tue foto per passare quelle che scegli a un sito aperto nel suo browser."
+  }
+}
