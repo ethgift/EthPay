@@ -333,10 +333,11 @@ export default function HomeScreen() {
 
         <LatestSends sends={sends} activity={activity} network={network} />
 
-        {/* Under the latest sends: the way to everything this account has sent or been asked to send (2-5 履歴). */}
-        {hasHistory ? (
-          <Pressable accessibilityRole="button" accessibilityLabel={tl('履歴をもっと見る')} onPress={() => router.push('/history')} hitSlop={6} style={styles.more}>
-            <Text style={[styles.moreText, { color: t.colors.accent }]}>{tl('もっと見る')}</Text>
+        {/* Under the latest sends: the way to everything this account has sent or been asked to send (2-5 履歴), and from
+            there to what came in: so also for one that has only received, where there is an explorer to see it on. */}
+        {hasHistory || network.explorer ? (
+          <Pressable accessibilityRole="button" accessibilityLabel={hasHistory ? tl('履歴をもっと見る') : tl('履歴')} onPress={() => router.push('/history')} hitSlop={6} style={styles.more}>
+            <Text style={[styles.moreText, { color: t.colors.accent }]}>{hasHistory ? tl('もっと見る') : tl('履歴')}</Text>
             <Icon name="chevronRight" size={18} color={t.colors.accent} strokeWidth={2.6} />
           </Pressable>
         ) : null}

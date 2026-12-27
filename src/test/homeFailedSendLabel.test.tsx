@@ -107,3 +107,13 @@ it('a token taken off the list since keeps its amount and name (audit A4-J200); 
   await renderWithTheme(<HomeScreen />);
   expect(screen.queryByText(/2\.5|2500000/)).toBeNull();
 });
+
+it('with nothing sent yet, the way to 履歴 is there all the same: what came in is seen from it (the owner, 2026-12-27)', async () => {
+  const view = await renderWithTheme(<HomeScreen />);
+  expect(screen.getByRole('button', { name: '履歴' })).toBeTruthy();
+  expect(screen.queryByText('もっと見る')).toBeNull();
+  await view.unmount();
+  mockSends = [send(FAILED, 'failed')];
+  await renderWithTheme(<HomeScreen />);
+  expect(screen.getByRole('button', { name: '履歴をもっと見る' })).toBeTruthy();
+});

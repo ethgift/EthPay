@@ -156,6 +156,7 @@
  "{tokens}・{network}": "{tokens} · {network}",
  "、": ", ",
  "履歴": "Storico",
+ "受け取りも含めて、{site} で全部見る": "Vedi tutto, anche i pagamenti ricevuti, su {site}",
  "{name}・{network}": "{name} · {network}",
  "終わったトランザクションは、まだありません": "Nessuna transazione conclusa per ora",
  "外から来たリンク": "Link da fuori",

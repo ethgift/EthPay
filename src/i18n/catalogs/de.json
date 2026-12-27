@@ -144,6 +144,7 @@
  "{tokens}・{network}": "{tokens} · {network}",
  "、": ", ",
  "履歴": "Verlauf",
+ "受け取りも含めて、{site} で全部見る": "Alles, auch Eingänge, auf {site} ansehen",
  "{name}・{network}": "{name} · {network}",
  "終わったトランザクションは、まだありません": "Noch keine abgeschlossenen Transaktionen",
  "外から来たリンク": "Link von aussen",

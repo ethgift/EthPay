@@ -115,6 +115,12 @@ describe('2-5 履歴', () => {
     expect(mockRouter.push).toHaveBeenCalledWith({ pathname: '/web', params: { url: `https://etherscan.io/tx/${hash(2)}`, open: expect.any(String) } });
   });
 
+  it("opens the address's own page on the explorer, for what came in, also with nothing in the list (the owner, 2026-12-27)", async () => {
+    await renderWithTheme(view());
+    await fireEvent.press(screen.getByRole('link', { name: '受け取りも含めて、etherscan.io で全部見る' }));
+    expect(mockRouter.push).toHaveBeenCalledWith({ pathname: '/web', params: { url: `https://etherscan.io/address/${ME}`, open: expect.any(String) } });
+  });
+
   it('says so when there is nothing yet', async () => {
     await renderWithTheme(view());
     expect(screen.getByText('終わったトランザクションは、まだありません')).toBeTruthy();

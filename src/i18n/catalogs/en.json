@@ -162,6 +162,7 @@
  "{tokens}・{network}": "{tokens} · {network}",
  "、": ", ",
  "履歴": "History",
+ "受け取りも含めて、{site} で全部見る": "See everything, also what came in, on {site}",
  "{name}・{network}": "{name} · {network}",
  "終わったトランザクションは、まだありません": "No finished transactions yet",
  "外から来たリンク": "Link from outside",

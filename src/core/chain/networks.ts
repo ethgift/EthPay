@@ -194,12 +194,17 @@ export function explorerTxUrl(network: Network, hash: string): string | null {
   return network.explorer ? `${network.explorer}/tx/${hash}` : null;
 }
 
+/** The explorer's page of an address: all that went out of it and all that came in, which this app keeps no list of. */
+export function explorerAddressUrl(network: Network, address: string): string | null {
+  return network.explorer ? `${network.explorer}/address/${address}` : null;
+}
+
 /**
  * Where a transaction of the list is seen on the explorer: its page; for one of the earlier iPhone's that may have gone
  * out under a hash this list does not have (oldPhone, audit C308), the account's page.
  */
 export function explorerRecordUrl(network: Network, r: { hashes: readonly string[]; mined?: string; from: string; oldPhone?: true }): string | null {
-  if (r.oldPhone) return network.explorer ? `${network.explorer}/address/${r.from}` : null;
+  if (r.oldPhone) return explorerAddressUrl(network, r.from);
   const hash = r.mined ?? r.hashes[r.hashes.length - 1];
   return hash ? explorerTxUrl(network, hash) : null;
 }

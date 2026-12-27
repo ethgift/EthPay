@@ -1,14 +1,15 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useRef, useState } from 'react';
-import { ScrollView, StyleSheet, Text, View, type ScrollViewInstance } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View, type ScrollViewInstance } from 'react-native';
 
 import { TxActionDialog } from '@/components/browser/TxActionDialog';
 import { TxHistoryList } from '@/components/browser/TxHistoryList';
 import { TxProgress } from '@/components/browser/TxProgress';
-import { Screen } from '@/components/ui';
+import { Icon, Screen } from '@/components/ui';
 import { activeAccount } from '@/core/accounts/accounts';
 import { finished, inProgress, type TxRecord } from '@/core/activity/activity';
-import { explorerRecordUrl, getNetwork } from '@/core/chain/networks';
+import { explorerAddressUrl, explorerRecordUrl, getNetwork } from '@/core/chain/networks';
+import { siteName } from '@/core/browser/siteUrl';
 import { nativeToken } from '@/core/tokens/registry';
 import { t as tl } from '@/i18n';
 import { space, useTheme } from '@/theme';
@@ -25,6 +26,9 @@ import { useWallet } from '@/wallet/WalletProvider';
  * lists as in the browser's wallet sheet (docs/SCREENS.md 3-1), as a
  * screen of their own: the ones in progress on top (tapping one offers
  * what can be done about it), then the finished ones under their days.
+ *
+ * The app keeps no list of what came in (it runs no server that could tell): the line over the lists opens the
+ * address's own page on the explorer, where both are seen, from the first day on (the owner, 2026-12-27).
  *
  * Opened from 「もっと見る」 on the home screen it shows the account and
  * the network in use. Opened from a notice ("approve 完了") it shows the
@@ -54,6 +58,7 @@ export default function HistoryScreen() {
   const busy = from ? inProgress([...awaiting.map(ownSendLine), ...activity], from, net.id) : [];
   const past = from ? finished(activity, from, net.id) : [];
   const linkOf = (r: TxRecord) => explorerRecordUrl(net, r);
+  const all = from ? explorerAddressUrl(net, from) : null;
   const openLink = (url: string) => toBrowser(router, webParams(url));
 
   return (
@@ -61,6 +66,12 @@ export default function HistoryScreen() {
       <Text style={[styles.whose, { color: t.colors.sub }]} numberOfLines={1}>
         {owner ? tl('{name}・{network}', { name: owner.name, network: net.name }) : net.name}
       </Text>
+      {all ? (
+        <Pressable accessibilityRole="link" onPress={() => openLink(all)} style={[styles.all, { backgroundColor: t.colors.accentSoft }]}>
+          <Text style={[styles.allText, { color: t.colors.accent }]}>{tl('受け取りも含めて、{site} で全部見る', { site: siteName(all) })}</Text>
+          <Icon name="external" size={18} color={t.colors.accent} strokeWidth={2.4} />
+        </Pressable>
+      ) : null}
       <ScrollView ref={scroll} style={styles.scroll} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <TxProgress records={busy} all={activity} linkOf={linkOf} onOpenLink={openLink} onPick={setPicked} />
         {past.length ? (
@@ -92,6 +103,8 @@ export default function HistoryScreen() {
 const styles = StyleSheet.create({
   screen: { gap: 10 },
   whose: { fontSize: 14, fontWeight: '800' },
+  all: { minHeight: 48, borderRadius: 16, paddingHorizontal: 16, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  allText: { flex: 1, fontSize: 15, fontWeight: '800', lineHeight: 22 },
   // To the screen's edges, so that a row's ring of light is not cut at the sides.
   scroll: { flex: 1, marginHorizontal: -space.screen },
   content: { paddingHorizontal: space.screen, paddingTop: 6, paddingBottom: 40, gap: 16 },
