@@ -6,7 +6,7 @@
 import { act, fireEvent, renderRouter, screen, within } from 'expo-router/testing-library';
 import { router } from 'expo-router';
 import type { ReactNode } from 'react';
-import { Linking, Text } from 'react-native';
+import { Dimensions, Linking, Text } from 'react-native';
 
 const mockWallet = { status: 'new', accounts: { wallets: [], accounts: [], activeId: null }, backupWalletId: null, setupRound: 0 };
 jest.mock('@/wallet/WalletProvider', () => ({ WalletProvider: (p: { children: ReactNode }) => p.children, useWallet: () => mockWallet }));
@@ -38,7 +38,7 @@ import OnboardingLayout from '@/app/(onboarding)/_layout';
 // eslint-disable-next-line import/first
 import ConsentScreen from '@/app/(onboarding)/consent';
 // eslint-disable-next-line import/first
-import { CONSENT_PARTS, CONSENT_TICK, CONSENT_VERSION } from '@/core/legal/consent';
+import { CONSENT_BUTTON, CONSENT_PARTS, CONSENT_VERSION } from '@/core/legal/consent';
 // eslint-disable-next-line import/first
 import { setLanguage } from '@/i18n';
 // eslint-disable-next-line import/first
@@ -49,6 +49,11 @@ const plain = (name: string) =>
   function Plain() {
     return <Text>{name}</Text>;
   };
+/** The phone's text size. */
+const textAt = (fontScale: number) => {
+  const size = { width: 360, height: 780, scale: 2, fontScale };
+  Dimensions.set({ window: size, screen: size });
+};
 const settle = (ms = 800) => act(async () => void (await jest.advanceTimersByTimeAsync(ms)));
 const FIRST_RUN = ['welcome', 'import', 'cloud-restore', 'pick-address', 'pin-setup'];
 
@@ -68,12 +73,12 @@ async function start(initialUrl = '/') {
   await settle();
   return app;
 }
-const tick = () => screen.getByRole('checkbox', { name: CONSENT_TICK });
-const next = () => screen.getByRole('button', { name: 'つぎへ' });
+const agree = () => screen.getByRole('button', { name: '利用規約とプライバシーポリシーに同意して始める' });
 const asked = () => screen.queryByText(CONSENT_PARTS[0].text) !== null;
 const kept = () => mockKept.get('consent.v1');
 
 beforeEach(() => {
+  textAt(1);
   jest.spyOn(console, 'warn').mockImplementation(() => {});
   mockToast.mockClear();
   opened.mockReset().mockResolvedValue(true);
@@ -105,38 +110,40 @@ describe('before the terms and the policy are agreed to', () => {
     }
   });
 
-  it('what is read, the tick and the button all stand in the part that scrolls, so all are reached at any text size', async () => {
+  it('the two pages and the button stand at the bottom, always in sight', async () => {
     await start();
-    const scrolls = within(screen.getByTestId('screen-scroll'));
-    expect(scrolls.getByText(CONSENT_PARTS[1].text)).toBeTruthy();
-    expect(scrolls.getByRole('checkbox', { name: CONSENT_TICK })).toBeTruthy();
-    expect(scrolls.getByRole('button', { name: 'つぎへ' })).toBeTruthy();
-    expect(screen.queryByTestId('screen-footer')).toBeNull();
+    const footer = within(screen.getByTestId('screen-footer'));
+    expect(footer.getAllByRole('link').map((l) => l.props.accessibilityLabel)).toEqual(['利用規約', 'プライバシーポリシー']);
+    expect(footer.getByText(CONSENT_BUTTON)).toBeTruthy();
+    expect(within(screen.getByTestId('screen-scroll')).getByText(CONSENT_PARTS[1].text)).toBeTruthy();
   });
 
-  it('the button does nothing until the tick is set, and again once it is taken back', async () => {
+  it('with large text they stand after what is read, in the part that scrolls, and leave room for it', async () => {
+    textAt(2);
     await start();
-    expect(tick().props.accessibilityState).toEqual({ checked: false });
-    await fireEvent.press(next());
-    await fireEvent.press(tick());
-    expect(tick().props.accessibilityState).toEqual({ checked: true });
-    await fireEvent.press(tick());
-    await fireEvent.press(next());
-    await settle();
+    expect(screen.queryByTestId('screen-footer')).toBeNull();
+    const scrolls = within(screen.getByTestId('screen-scroll'));
+    expect(scrolls.getAllByRole('link')).toHaveLength(2);
+    // No line of it is cut off or made smaller there.
+    expect(scrolls.getByText('利用規約とプライバシーポリシーに同意して始める').props.numberOfLines).toBeUndefined();
+  });
+
+  it('nothing is agreed to before the button is pressed', async () => {
+    await start();
     expect(asked()).toBe(true);
     expect(kept()).toBeUndefined();
+    expect(screen.queryByRole('checkbox')).toBeNull();
   });
 
   it('an answer that cannot be written is said, and leads nowhere', async () => {
     await start();
     mockFull = true;
-    await fireEvent.press(tick());
-    await fireEvent.press(next());
+    await fireEvent.press(agree());
     await settle(100);
     expect(mockToast.mock.calls).toEqual([['保存できませんでした']]);
     expect(asked()).toBe(true);
     mockFull = false;
-    await fireEvent.press(next());
+    await fireEvent.press(agree());
     await settle();
     expect(screen.getByText('welcome')).toBeTruthy();
   });
@@ -146,8 +153,7 @@ describe('once agreed to', () => {
   it('goes on to the welcome screen, whatever the start was, and keeps the version and the time', async () => {
     const app = await start('/import');
     const before = Date.now();
-    await fireEvent.press(tick());
-    await fireEvent.press(next());
+    await fireEvent.press(agree());
     await settle();
     expect(app.getPathname()).toBe('/welcome');
     expect(asked()).toBe(false);

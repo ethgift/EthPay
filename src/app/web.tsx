@@ -279,6 +279,7 @@ export function WebScreen() {
   const t = useTheme();
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const [screenHeight, setScreenHeight] = useState(0);
   const toast = useToast();
   const wallet = useWallet();
   const authorize = useAuthorize();
@@ -1714,7 +1715,7 @@ export function WebScreen() {
   const covered = held || settlingNow || current !== null || sheet !== null || tree || openApp !== null || !inView;
 
   return (
-    <View style={[styles.root, { backgroundColor: t.colors.bg }]}>
+    <View testID="browser" style={[styles.root, { backgroundColor: t.colors.bg }]} onLayout={(e) => setScreenHeight(e.nativeEvent.layout.height)}>
       <StatusBar style={t.scheme === 'dark' ? 'light' : 'dark'} animated />
       {/* The page starts under the system's bar at the top. */}
       <View style={{ height: insets.top, backgroundColor: t.colors.bg }} />
@@ -1786,6 +1787,7 @@ export function WebScreen() {
       </View>
 
       <BrowserBar
+        screenHeight={screenHeight}
         canGoBack={canGoBack}
         tabs={tabs.tabs.length}
         connected={!!connected}

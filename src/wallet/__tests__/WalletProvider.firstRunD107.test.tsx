@@ -125,7 +125,7 @@ describe('D107: the first run is let go after a minute away', () => {
     await expect(wallet!.finishSetup('135790')).rejects.toThrow('Nothing to set up.');
   });
 
-  it('new words made (「はじめる」), then away for longer: let go too; 「はじめる」 again makes another wallet', async () => {
+  it('new words made (「新しいウォレット」), then away for longer: let go too; 「新しいウォレット」 again makes another wallet', async () => {
     await firstRun();
     await act(async () => wallet!.startNewWallet());
     await away(5 * 60_000);

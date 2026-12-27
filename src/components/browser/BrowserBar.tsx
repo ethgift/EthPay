@@ -19,6 +19,8 @@ import { easing, fonts, gemFlow, offFlow, useTheme } from '@/theme';
 import { QUIT_HEIGHT, QuitBrowser } from './QuitBrowser';
 
 type Props = {
+  /** How tall the browser's screen is, for what the keyboard covers of it; 0 until it has been laid out. */
+  screenHeight: number;
   canGoBack: boolean;
   /** How many tabs are open: shown on the tabs button when there is more than one. */
   tabs: number;
@@ -84,9 +86,12 @@ const QUIT_STAYS = 5000;
  * page: the page is not made smaller, so it does not jump.
  *
  * While the keyboard is up (typing into a page), the bar is not there at
- * all, its place under the page included, so the page keeps the room
- * above the keyboard (the owner, 2026-12-16). It comes back when the
- * keyboard goes, with the words under it put away.
+ * all: in its place under the page is the room the keyboard covers, so the
+ * page ends just above the keyboard (the owner, 2026-12-16). Neither phone
+ * makes the screen smaller for its keyboard, and a page as tall as its
+ * window (a chat with its field at the bottom) knows nothing of it: the
+ * field stayed under the keyboard on both (the owner, 2026-12-27). The bar
+ * comes back when the keyboard goes, with the words under it put away.
  */
 export function BrowserBar(p: Props) {
   const t = useTheme();
@@ -100,7 +105,8 @@ export function BrowserBar(p: Props) {
   const under = QUIT_HEIGHT + foot;
 
   const [quit, setQuit] = useState(false);
-  const keyboard = useKeyboardTop() !== null;
+  const keyboardTop = useKeyboardTop();
+  const keyboard = keyboardTop !== null;
   // The keyboard coming up puts the words away, so they are not there when the bar comes back.
   const [hadKeyboard, setHadKeyboard] = useState(keyboard);
   if (keyboard !== hadKeyboard) {
@@ -152,7 +158,7 @@ export function BrowserBar(p: Props) {
     act();
   };
 
-  if (keyboard) return null;
+  if (keyboardTop !== null) return <View testID="keyboard-room" style={{ height: Math.max(0, p.screenHeight - keyboardTop) }} />;
 
   return (
     <>

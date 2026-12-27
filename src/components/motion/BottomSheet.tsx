@@ -186,7 +186,7 @@ export function BottomSheet({ visible, onClose, onClosed, children, dismissOnScr
   const scroller = useRef<ComponentRef<typeof ScrollView>>(null);
   // A finger on what scrolls: touching, or dragging (the touch itself ends when the drag takes over).
   const finger = useRef({ touching: false, dragging: false, owed: false });
-  // The sheet gets lower over the keyboard: the field typed in may then be under its edge (iPhone; Android scrolls to it).
+  // The sheet gets lower over the keyboard: the field typed in may then be under its edge.
   const top = useRef<ComponentRef<typeof View>>(null);
   const field = useFieldInView({ scroller, origin: top, covered: SHEET_COVERED, animated: !reduced });
   const toTop = useCallback(() => {

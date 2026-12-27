@@ -13,7 +13,7 @@ import {
   type Ref,
   type RefObject,
 } from 'react';
-import { Platform, RefreshControl, StyleSheet, Text, useWindowDimensions, View, type StyleProp, type ViewStyle } from 'react-native';
+import { RefreshControl, StyleSheet, Text, useWindowDimensions, View, type StyleProp, type ViewStyle } from 'react-native';
 import Animated, {
   Extrapolation,
   FadeInDown,
@@ -32,6 +32,7 @@ import { useMotion } from '@/components/motion/useMotion';
 import { easing, size, space, useTheme } from '@/theme';
 
 import { BackButton } from './BackButton';
+import { onOneLine } from './onOneLine';
 import { StepBar, type Step } from './StepBar';
 import { fieldRoom, useFieldInView } from './useFieldInView';
 import { useKeyboardTop } from './useKeyboardTop';
@@ -76,18 +77,13 @@ type Props = {
   /** Drawn over the background and under the content, e.g. the currency's halo. */
   backdrop?: ReactNode;
   /**
-   * iPhone: the screen draws a bar of its own just over the keyboard, this high (the word suggestions of 読み込み). The
+   * The screen draws a bar of its own just over the keyboard, this high (the word suggestions of 読み込み). The
    * footer then stays down, under the keyboard, and the field is kept clear of the bar.
    */
   overKeyboard?: number;
   /** Scrolling screens bring their parts in one after another; `false` turns that off. */
   stagger?: boolean;
 };
-
-/** A heading broken over lines, written on one: a space in the break's place, except after Japanese or Chinese. */
-function onOneLine(title: string): string {
-  return title.replace(/([\u3000-\u9fff\uff00-\uffef])\n/g, '$1').replace(/\n/g, ' ');
-}
 
 const ScrollContext = createContext<SharedValue<number> | null>(null);
 
@@ -137,17 +133,17 @@ export const screenEdges = (insets: { top: number; bottom: number }) => ({
 const RAISED = 12;
 
 /**
- * An iPhone's keyboard over a screen (the owner, 2026-12-24: the password of the cloud backup was typed unseen, under
- * it). The screen does not get smaller for it, so while a field of this screen is typed in:
+ * The phone's keyboard over a screen (the owner, on the iPhone 2026-12-24 and on Android 2026-12-27: the password of the
+ * cloud backup was typed unseen, under it). The screen does not get smaller for it on either: Android draws edge to
+ * edge, and its own scrolling to a focused field knows nothing of the keyboard. So while a field of this screen is typed in:
  * - the footer's button comes up to stand on the keyboard, where that leaves room for the field with what is said
  *   under it; with less (a small phone with large text) it stays down, and the keyboard's own key goes on;
  * - the content gets as much more room at its end as is covered, and is scrolled to the field (useFieldInView).
  * For a field in a sheet nothing moves here: the sheet does that itself, and keeps its fields' focus to itself.
- * On Android nothing of this is done: `covered` is always 0 there.
+ * Android says where the keyboard is only once it has come up, so there it all moves a moment later.
  */
 function useKeyboardRoom({ bar, footer, footerRest, over }: { bar: number; footer: boolean; footerRest: number; over: number | undefined }) {
-  const ios = Platform.OS === 'ios';
-  const keyboardTop = useKeyboardTop(ios);
+  const keyboardTop = useKeyboardTop();
   const { fontScale } = useWindowDimensions();
   const { ms } = useMotion();
   const [typing, setTyping] = useState(false);
@@ -161,7 +157,7 @@ function useKeyboardRoom({ bar, footer, footerRest, over }: { bar: number; foote
   };
   useEffect(() => stay, []);
 
-  const covered = ios && typing && keyboardTop !== null && height ? Math.max(0, height - keyboardTop) : 0;
+  const covered = typing && keyboardTop !== null && height ? Math.max(0, height - keyboardTop) : 0;
   // How far the footer goes up: what it keeps free under its button at rest goes under the keyboard, but for RAISED.
   const rise = Math.max(0, covered - footerRest + RAISED);
   const raised = footer && covered > 0 && over === undefined && height - rise - footerHeight - bar >= fieldRoom(fontScale);
@@ -177,12 +173,10 @@ function useKeyboardRoom({ bar, footer, footerRest, over }: { bar: number; foote
     hidden,
     lift,
     onFocus: () => {
-      if (!ios) return;
       stay();
       setTyping(true);
     },
     onBlur: () => {
-      if (!ios) return;
       stay();
       leaving.current = setTimeout(() => setTyping(false), 80);
     },

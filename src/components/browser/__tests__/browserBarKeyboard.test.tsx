@@ -15,7 +15,7 @@ const noop = () => {};
 const bar = () => (
   <GestureHandlerRootView style={{ flex: 1 }}>
     <ThemeProvider initialPreference="light">
-      <BrowserBar canGoBack tabs={1} connected={false} busy={0} warning={false} domain="" loading={false} onQuit={noop} onBack={noop} onTabs={noop} onReload={noop} onAddress={noop} onWallet={noop} />
+      <BrowserBar screenHeight={2000} canGoBack tabs={1} connected={false} busy={0} warning={false} domain="" loading={false} onQuit={noop} onBack={noop} onTabs={noop} onReload={noop} onAddress={noop} onWallet={noop} />
     </ThemeProvider>
   </GestureHandlerRootView>
 );
@@ -35,8 +35,11 @@ describe('BrowserBar and the keyboard (owner, 2026-12-16)', () => {
     mockKeyboardTop = 1200;
     await view.rerender(bar());
     expect(screen.queryByTestId('browser-bar')).toBeNull();
+    // What the keyboard covers is kept free under the page, which so ends just above it (the owner, 2026-12-27).
+    expect(screen.getByTestId('keyboard-room')).toHaveStyle({ height: 800 });
     mockKeyboardTop = null;
     await view.rerender(bar());
     expect(screen.getByTestId('browser-bar')).toBeTruthy();
+    expect(screen.queryByTestId('keyboard-room')).toBeNull();
   });
 });

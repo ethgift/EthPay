@@ -12,6 +12,7 @@ import { GemMark } from './GemMark';
 import { edgeOn, flowGlow, flowSign, useTheme, type Flow } from '@/theme';
 
 import { Icon, type IconName } from './Icon';
+import { onOneLine } from './onOneLine';
 
 type Props = {
   label: string;
@@ -38,6 +39,11 @@ type Props = {
   icon?: IconName;
   /** Icon after the label, e.g. the arrow on 「つぎへ」: shown in a round chip at the right end. */
   trailingIcon?: IconName;
+  /**
+   * The label is a whole sentence: a little smaller, and made smaller still rather than broken anywhere but where it is
+   * written broken (`\n`; three lines where it is not). Text much larger than usual takes the lines it needs.
+   */
+  sentence?: boolean;
   disabled?: boolean;
   style?: StyleProp<ViewStyle>;
   accessibilityHint?: string;
@@ -68,6 +74,7 @@ export function Button({
   ink,
   icon,
   trailingIcon,
+  sentence,
   disabled,
   style,
   accessibilityHint,
@@ -79,6 +86,8 @@ export function Button({
   const press = usePress('sink');
   const { fontScale } = useWindowDimensions();
   const ripple = useRef<RippleHandle>(null);
+  const large = fontScale > 1.3;
+  const fit = sentence && !large ? ({ numberOfLines: label.includes('\n') ? 2 : 3, adjustsFontSizeToFit: true, minimumFontScale: 0.7 } as const) : null;
 
   // Solid buttons flow unless a flat fill was asked for.
   const flow = solid && !fill ? (variant === 'danger' ? t.flow.danger : (flowProp ?? t.flow.brand)) : null;
@@ -95,7 +104,7 @@ export function Button({
     <Animated.View style={[press.animatedStyle, disabled && !flow && styles.disabled, style]}>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={label}
+        accessibilityLabel={onOneLine(label)}
         accessibilityHint={accessibilityHint}
         aria-disabled={!!disabled}
         disabled={disabled}
@@ -145,7 +154,9 @@ export function Button({
           <Ripple ref={ripple} color={fg} />
         </View>
         {icon ? <Icon name={icon} color={fg} /> : null}
-        <Text style={[t.type.button, styles.label, { color: fg }]}>{label}</Text>
+        <Text {...fit} style={[t.type.button, styles.label, sentence ? styles.sentence : null, { color: fg }]}>
+          {sentence && large ? onOneLine(label) : label}
+        </Text>
         {trailingIcon ? (
           <View style={[styles.chip, { backgroundColor: chipBg }]}>
             <Icon name={trailingIcon} size={24} color={chipInk} strokeWidth={2.6} />
@@ -165,6 +176,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 28,
   },
   label: { flexShrink: 1, textAlign: 'center' },
+  sentence: { fontSize: 16, lineHeight: 21 },
   clip: { overflow: 'hidden' },
   edge: { borderWidth: 1 },
   gem: { position: 'absolute', left: 14 },

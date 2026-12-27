@@ -298,83 +298,89 @@ function GridIcon({ link, index, count, free, kept, cell, tall, cols, icon, grou
   };
 
   return (
-    <GestureDetector gesture={drag}>
-      <Animated.View style={[styles.cell, { width: cell, height: tall }, style]}>
-        {card ? (
-          <PressableScale
-            accessibilityRole="link"
-            accessibilityLabel={tl('{name}。{note}', { name: title, note })}
-            {...actions}
-            feedback={!editing || !!onEdit}
-            // Loose rows are being arranged: a press on one opens its sheet, not its page.
-            onPress={() => {
-              if (afterHold()) return;
-              if (editing) onEdit?.(link);
-              else onOpen(link.url);
-            }}
-            wrapStyle={{ width: cell }}
-            style={[styles.card, { height: card, backgroundColor: t.colors.surface, boxShadow: t.shadows.soft }]}
-          >
-            {/* Room round the tile: the row's padding and the gap to the words (14), or less above and below. */}
-            <SiteIcon url={link.url} label={title} size={icon} lookUp room={Math.min(ROW_PAD, (card - icon) / 2)} />
-            <View style={styles.words}>
-              <Text style={[styles.title, { color: t.colors.ink }]} numberOfLines={1}>
+    // The box that moves is the outer one. A detector has a view of its own on Android, which stays where the layout put
+    // it: with the moving box inside, every icon but the first lay outside its detector, and Android gave TalkBack an
+    // area for it that ends before it begins (seen on a test phone, 2026-12-27).
+    <Animated.View style={[styles.cell, { width: cell, height: tall }, style]}>
+      <GestureDetector gesture={drag}>
+        <View style={[styles.hold, { width: cell, height: tall }]}>
+          {card ? (
+            <PressableScale
+              accessibilityRole="link"
+              accessibilityLabel={tl('{name}。{note}', { name: title, note })}
+              {...actions}
+              feedback={!editing || !!onEdit}
+              // Loose rows are being arranged: a press on one opens its sheet, not its page.
+              onPress={() => {
+                if (afterHold()) return;
+                if (editing) onEdit?.(link);
+                else onOpen(link.url);
+              }}
+              wrapStyle={{ width: cell }}
+              style={[styles.card, { height: card, backgroundColor: t.colors.surface, boxShadow: t.shadows.soft }]}
+            >
+              {/* Room round the tile: the row's padding and the gap to the words (14), or less above and below. */}
+              <SiteIcon url={link.url} label={title} size={icon} lookUp room={Math.min(ROW_PAD, (card - icon) / 2)} />
+              <View style={styles.words}>
+                <Text style={[styles.title, { color: t.colors.ink }]} numberOfLines={1}>
+                  {title}
+                </Text>
+                <Text testID="mark-note" style={[styles.note, { color: t.colors.sub }]} numberOfLines={2}>
+                  {note}
+                </Text>
+              </View>
+              {editing && onEdit ? (
+                <Animated.View entering={ZoomIn.duration(160)} style={[styles.pen, { backgroundColor: t.colors.accentSoft }]}>
+                  <Icon name="pen" size={18} color={t.colors.accent} />
+                </Animated.View>
+              ) : null}
+            </PressableScale>
+          ) : (
+            <PressableScale
+              accessibilityRole="link"
+              // A tile has no description under it: one that leaves the app says so to a screen reader.
+              accessibilityLabel={opensOutside(link.url) ? tl('{name}。{note}', { name: title, note: shownNote(link) }) : title}
+              {...actions}
+              feedback={!editing}
+              // Loose icons are being arranged: a press on one opens nothing.
+              onPress={() => {
+                if (!editing && !afterHold()) onOpen(link.url);
+              }}
+              kind="tile"
+              style={styles.press}
+            >
+              {/* Room round the tile: the gap to its name under it (styles.press). */}
+              <SiteIcon url={link.url} label={title} size={icon} lookUp room={6} />
+              <Text style={[styles.name, { color: t.colors.sub, maxWidth: cell - 6 }]} numberOfLines={1}>
                 {title}
               </Text>
-              <Text testID="mark-note" style={[styles.note, { color: t.colors.sub }]} numberOfLines={2}>
-                {note}
-              </Text>
-            </View>
-            {editing && onEdit ? (
-              <Animated.View entering={ZoomIn.duration(160)} style={[styles.pen, { backgroundColor: t.colors.accentSoft }]}>
-                <Icon name="pen" size={18} color={t.colors.accent} />
-              </Animated.View>
-            ) : null}
-          </PressableScale>
-        ) : (
-          <PressableScale
-            accessibilityRole="link"
-            // A tile has no description under it: one that leaves the app says so to a screen reader.
-            accessibilityLabel={opensOutside(link.url) ? tl('{name}。{note}', { name: title, note: shownNote(link) }) : title}
-            {...actions}
-            feedback={!editing}
-            // Loose icons are being arranged: a press on one opens nothing.
-            onPress={() => {
-              if (!editing && !afterHold()) onOpen(link.url);
-            }}
-            kind="tile"
-            style={styles.press}
-          >
-            {/* Room round the tile: the gap to its name under it (styles.press). */}
-            <SiteIcon url={link.url} label={title} size={icon} lookUp room={6} />
-            <Text style={[styles.name, { color: t.colors.sub, maxWidth: cell - 6 }]} numberOfLines={1}>
-              {title}
-            </Text>
-          </PressableScale>
-        )}
-        {editing && !kept ? (
-          <Animated.View entering={ZoomIn.duration(160)} style={[styles.outAt, card ? { left: ROW_PAD - 9, top: (card - icon) / 2 - 9 } : { left: (cell - icon) / 2 - 9 }]}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={tl('{name}をWebアプリから外す', { name: title })}
-              hitSlop={8}
-              onPress={() => {
-                haptic.tap();
-                onRemove(link.url);
-              }}
-              style={[styles.out, { backgroundColor: t.colors.danger, borderColor: ground }]}
-            >
-              <Icon name="close" size={13} color={t.colors.surface} strokeWidth={3.2} />
-            </Pressable>
-          </Animated.View>
-        ) : null}
-      </Animated.View>
-    </GestureDetector>
+            </PressableScale>
+          )}
+          {editing && !kept ? (
+            <Animated.View entering={ZoomIn.duration(160)} style={[styles.outAt, card ? { left: ROW_PAD - 9, top: (card - icon) / 2 - 9 } : { left: (cell - icon) / 2 - 9 }]}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={tl('{name}をWebアプリから外す', { name: title })}
+                hitSlop={8}
+                onPress={() => {
+                  haptic.tap();
+                  onRemove(link.url);
+                }}
+                style={[styles.out, { backgroundColor: t.colors.danger, borderColor: ground }]}
+              >
+                <Icon name="close" size={13} color={t.colors.surface} strokeWidth={3.2} />
+              </Pressable>
+            </Animated.View>
+          ) : null}
+        </View>
+      </GestureDetector>
+    </Animated.View>
   );
 }
 
 const styles = StyleSheet.create({
-  cell: { position: 'absolute', left: 0, top: 0, alignItems: 'center' },
+  cell: { position: 'absolute', left: 0, top: 0 },
+  hold: { alignItems: 'center' },
   press: { alignItems: 'center', gap: 6, paddingTop: 9 },
   name: { fontSize: 13, fontWeight: '800' },
   card: { borderRadius: 24, paddingHorizontal: ROW_PAD, flexDirection: 'row', alignItems: 'center', gap: 14 },

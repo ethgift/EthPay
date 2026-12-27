@@ -34,7 +34,7 @@ export default function WelcomeScreen() {
     <Screen
       footer={
         <Animated.View entering={FadeInDown.delay(700).duration(420)} style={{ gap: 12 }}>
-          <Button label={tl('はじめる')} trailingIcon="arrowRight" onPress={start} />
+          <Button label={tl('新しいウォレット')} trailingIcon="arrowRight" onPress={start} />
           <Button label={tl('前のウォレットを使う')} variant="secondary" onPress={() => router.push('/import')} />
         </Animated.View>
       }

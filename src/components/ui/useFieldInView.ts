@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, type ComponentRef, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, type ComponentRef, type RefObject } from 'react';
 import { PixelRatio, Platform, TextInput, type View } from 'react-native';
 
 /** Over the line being typed in: the rest of its box, and a little air. */
@@ -9,6 +9,12 @@ const LINES_UNDER = 72;
 
 /** How much height a field needs in view, with what is said under it, at a text size. */
 export const fieldRoom = (fontScale: number) => OVER + 40 + BOX_UNDER + LINES_UNDER * fontScale;
+
+/**
+ * Android now and then drops the scroll asked for as the room for the keyboard is made (1 in 10 on an emulator,
+ * 2026-12-27; the content is not as high yet there, it seems). Once all has settled the place is looked at once more.
+ */
+const SETTLED_MS = 400;
 
 type Place = {
   /** The input's top and bottom in the content. */
@@ -49,9 +55,9 @@ type Options = {
 };
 
 /**
- * Keeps the field being typed in where it can be seen, on an iPhone. The phone does so by itself only as a field takes
- * the focus, for the caret's line alone, and knows nothing of a bar or a button drawn over the scroll. Android scrolls
- * to the focused field by itself, and is left to it.
+ * Keeps the field being typed in where it can be seen. The iPhone does so by itself only as a field takes the focus, for
+ * the caret's line alone, and knows nothing of a bar or a button drawn over the scroll. Android does so as a field takes
+ * the focus too, and knows nothing of the keyboard over it either.
  *
  * `onFocus` and `onBlur` go on a view round the fields (focus events bubble), the rest on the scroll view.
  */
@@ -65,7 +71,7 @@ export function useFieldInView({ scroller, origin, covered, animated }: Options)
     latest.current = { covered, animated };
   });
   const show = useCallback(() => {
-    if (Platform.OS !== 'ios' || (!focused.current && !owed.current)) return;
+    if (Platform.OS === 'web' || (!focused.current && !owed.current)) return;
     const view = scroller.current as unknown as Box | null;
     const mark = origin.current as unknown as Box | null;
     if (!view?.measureInWindow || !mark?.measureInWindow) return;
@@ -104,6 +110,18 @@ export function useFieldInView({ scroller, origin, covered, animated }: Options)
       ),
     );
   }, [origin, scroller]);
+  const again = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const forget = useCallback(() => {
+    if (again.current) clearTimeout(again.current);
+    again.current = null;
+  }, []);
+  useEffect(() => forget, [forget]);
+  const roomChanged = useCallback(() => {
+    show();
+    if (Platform.OS !== 'android' || !focused.current) return;
+    forget();
+    again.current = setTimeout(show, SETTLED_MS);
+  }, [forget, show]);
   return {
     onFocus: useCallback(() => {
       focused.current = true;
@@ -111,23 +129,24 @@ export function useFieldInView({ scroller, origin, covered, animated }: Options)
     }, [show]),
     onBlur: useCallback(() => {
       focused.current = false;
-    }, []),
+      forget();
+    }, [forget]),
     /** The room changed: the keyboard came, or a sheet got lower. */
     onLayout: useCallback(
       (e: { nativeEvent: { layout: { height: number } } }) => {
         if (height.current.view === e.nativeEvent.layout.height) return;
         height.current.view = e.nativeEvent.layout.height;
-        show();
+        roomChanged();
       },
-      [show],
+      [roomChanged],
     ),
     /** The content changed: room added at its end for the keyboard, a line under the field, the next step's text. */
     onContentSizeChange: useCallback(
       (_w: number, h: number) => {
         height.current.content = h;
-        show();
+        roomChanged();
       },
-      [show],
+      [roomChanged],
     ),
   };
 }

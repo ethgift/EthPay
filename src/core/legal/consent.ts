@@ -3,7 +3,7 @@ import { msg, type Language } from '@/i18n';
 
 /**
  * What stands on the very first screen, before there is a wallet (the owner's request of 2026-12-25): the owner's
- * words, the terms of use and the privacy policy to open, and one tick for both. Agreed to once, and remembered on the
+ * words, the terms of use and the privacy policy to open, and one button that agrees to both. Agreed to once, and remembered on the
  * phone alone (wallet/consent.ts), as the browser's notice is (core/browser/homeNotice).
  *
  * The Japanese paragraphs are the owner's own wording, kept as written, spaces and all, but for the month of the release: left out on the owner's word (2026-12-26), as a store's review
@@ -27,7 +27,8 @@ export const CONSENT_PARTS = [
     ),
   },
 ] as const;
-export const CONSENT_TICK = msg('利用規約とプライバシーポリシーに同意します');
+/** The one button, agreeing and going on together (the owner, 2026-12-27; a tick and 「つぎへ」 until then). */
+export const CONSENT_BUTTON = msg('利用規約とプライバシーポリシーに\n同意して始める');
 
 /** Kept as the browser's notice is: the version that was agreed to (0: none yet), and when. */
 export type ConsentAnswer = NoticeAnswer;

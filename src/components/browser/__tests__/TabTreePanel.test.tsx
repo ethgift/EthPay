@@ -328,7 +328,7 @@ describe('the shelf of bookmarks at the foot of the panel', () => {
 describe('BrowserBar', () => {
   const noop = () => {};
   const bar = (over: Partial<ComponentProps<typeof BrowserBar>> = {}) => (
-    <BrowserBar canGoBack tabs={1} connected={false} busy={0} warning={false} domain="" loading={false} onQuit={noop} onBack={noop} onTabs={noop} onReload={noop} onAddress={noop} onWallet={noop} {...over} />
+    <BrowserBar screenHeight={0} canGoBack tabs={1} connected={false} busy={0} warning={false} domain="" loading={false} onQuit={noop} onBack={noop} onTabs={noop} onReload={noop} onAddress={noop} onWallet={noop} {...over} />
   );
   /** A flick on the bar: up for a negative distance. */
   const flick = async (dy: number) => {

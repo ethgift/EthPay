@@ -1,4 +1,4 @@
-/** The scroll that follows the field typed in, on an iPhone: what is measured, and when. */
+/** The scroll that follows the field typed in: what is measured, and when. */
 import { act, renderHook } from '@testing-library/react-native';
 import { PixelRatio, Platform, TextInput } from 'react-native';
 
@@ -18,12 +18,12 @@ const holds = (top: number) => jest.spyOn(TextInput.State, 'currentlyFocusedInpu
 beforeEach(() => {
   at = 0;
   scrollTo.mockClear();
-  jest.replaceProperty(Platform, 'OS', 'ios');
   jest.spyOn(PixelRatio, 'getFontScale').mockReturnValue(1);
 });
 afterEach(() => jest.restoreAllMocks());
 
-it('goes to the field once there is room for it, on to the next field, and back once the keyboard has gone', async () => {
+it.each(['ios', 'android'] as const)('goes to the field once there is room for it, on to the next field, and back once the keyboard has gone (%s)', async (os) => {
+  jest.replaceProperty(Platform, 'OS', os);
   const { result, rerender } = await open();
   holds(450);
   await act(async () => {
@@ -52,14 +52,32 @@ it('goes to the field once there is room for it, on to the next field, and back 
   expect(at).toBe(60);
 });
 
-it('leaves Android to itself', async () => {
-  jest.replaceProperty(Platform, 'OS', 'android');
-  const { result, rerender } = await open();
-  holds(450);
-  await rerender({ bottom: 300 });
-  await act(async () => {
-    result.current.onFocus();
-    result.current.onContentSizeChange(390, 1020);
-  });
-  expect(scrollTo).not.toHaveBeenCalled();
+it('on Android looks once more when all has settled: a scroll asked for as the room is made may be dropped', async () => {
+  jest.useFakeTimers();
+  try {
+    jest.replaceProperty(Platform, 'OS', 'android');
+    const { result, rerender } = await open();
+    holds(450);
+    await act(async () => result.current.onFocus());
+    await rerender({ bottom: 300 });
+    scrollTo.mockImplementationOnce(() => at);
+    await act(async () => result.current.onContentSizeChange(390, 1020));
+    expect(at).toBe(0);
+    await act(async () => jest.advanceTimersByTime(400));
+    expect(at).toBe(192);
+    // Once: after that the scroll is the finger's.
+    at = 60;
+    await act(async () => jest.advanceTimersByTime(5000));
+    expect(at).toBe(60);
+    // Nor after the field was left.
+    await act(async () => {
+      result.current.onContentSizeChange(390, 1021);
+      result.current.onBlur();
+    });
+    at = 60;
+    await act(async () => jest.advanceTimersByTime(5000));
+    expect(at).toBe(60);
+  } finally {
+    jest.useRealTimers();
+  }
 });

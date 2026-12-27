@@ -1,4 +1,7 @@
-/** An iPhone's keyboard over a screen with a field (the owner, 2026-12-24: 「パスワード入力欄がキーボードに隠れて見えなくなりました」). */
+/**
+ * The keyboard over a screen with a field (the owner, iPhone 2026-12-24: 「パスワード入力欄がキーボードに隠れて見えなくなりました」;
+ * Android 2026-12-27: 「１回目のパスワード入力欄がキーボードの後ろに隠れてしまう」).
+ */
 import { act, fireEvent, screen } from '@testing-library/react-native';
 import { Keyboard, Platform, StyleSheet, Text } from 'react-native';
 
@@ -49,17 +52,20 @@ const focus = () =>
     for (let at = screen.getByLabelText('パスワード') as unknown as Node | null; at && !stopped; at = at.parent) at.props.onFocus?.(event);
   });
 
-describe('a screen with a field, under an iPhone’s keyboard', () => {
-  beforeEach(() => jest.replaceProperty(Platform, 'OS', 'ios'));
+describe.each([
+  { os: 'ios' as const, up: 'keyboardWillShow', down: 'keyboardWillHide' },
+  { os: 'android' as const, up: 'keyboardDidShow', down: 'keyboardDidHide' },
+])('a screen with a field, under the keyboard ($os)', ({ os, up, down }) => {
+  beforeEach(() => jest.replaceProperty(Platform, 'OS', os));
 
   it('gets as much more room at its end as is covered, and none before or after', async () => {
     await open(844);
     const rest = style('screen-scroll', 'contentContainerStyle').paddingBottom;
     await focus();
-    await say('keyboardWillShow', 844 - 336);
+    await say(up, 844 - 336);
     // The button stands on the keyboard: 24 of the footer is under it at rest, 12 now.
     expect(style('screen-scroll', 'contentContainerStyle').paddingBottom).toBe(rest + 336 - 24 + 12);
-    await say('keyboardWillHide', 844);
+    await say(down, 844);
     expect(style('screen-scroll', 'contentContainerStyle').paddingBottom).toBe(rest);
   });
 
@@ -67,7 +73,7 @@ describe('a screen with a field, under an iPhone’s keyboard', () => {
     await open(480);
     const rest = style('screen-scroll', 'contentContainerStyle').paddingBottom;
     await focus();
-    await say('keyboardWillShow', 480 - 260);
+    await say(up, 480 - 260);
     expect(style('screen-scroll', 'contentContainerStyle').paddingBottom).toBe(rest + 260 - FOOTER);
   });
 
@@ -75,17 +81,14 @@ describe('a screen with a field, under an iPhone’s keyboard', () => {
     await open(844, { overKeyboard: 70 });
     const rest = style('screen-scroll', 'contentContainerStyle').paddingBottom;
     await focus();
-    await say('keyboardWillShow', 844 - 336);
+    await say(up, 844 - 336);
     expect(style('screen-scroll', 'contentContainerStyle').paddingBottom).toBe(rest + 336 + 70 - FOOTER);
   });
 
-  it('does nothing for a keyboard that is not its own, nor for one with no place (iOS, cross-fade)', async () => {
+  it('does nothing for a keyboard that is not its own', async () => {
     await open(844);
     const rest = style('screen-scroll', 'contentContainerStyle').paddingBottom;
-    await say('keyboardWillShow', 844 - 336);
-    expect(style('screen-scroll', 'contentContainerStyle').paddingBottom).toBe(rest);
-    await focus();
-    await say('keyboardWillShow', 0);
+    await say(up, 844 - 336);
     expect(style('screen-scroll', 'contentContainerStyle').paddingBottom).toBe(rest);
   });
 
@@ -100,18 +103,17 @@ describe('a screen with a field, under an iPhone’s keyboard', () => {
     });
     const rest = style('screen-scroll', 'contentContainerStyle').paddingBottom;
     await focus();
-    await say('keyboardWillShow', 844 - 336);
+    await say(up, 844 - 336);
     expect(style('screen-scroll', 'contentContainerStyle').paddingBottom).toBe(rest);
   });
 });
 
-it('on Android nothing of a screen moves for the keyboard', async () => {
-  jest.replaceProperty(Platform, 'OS', 'android');
+it('does nothing for a keyboard with no place (iOS, cross-fade)', async () => {
+  jest.replaceProperty(Platform, 'OS', 'ios');
   await open(844);
   const rest = style('screen-scroll', 'contentContainerStyle').paddingBottom;
   await focus();
-  await say('keyboardDidShow', 844 - 336);
-  await say('keyboardWillShow', 844 - 336);
+  await say('keyboardWillShow', 0);
   expect(style('screen-scroll', 'contentContainerStyle').paddingBottom).toBe(rest);
 });
 
