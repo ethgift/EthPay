@@ -62,13 +62,16 @@ describe('D104: the release gate', () => {
     expect(() => gate.checkReleaseGate({ EAS_BUILD_PROFILE: 'production' }, 'export const OTHER = {};', FEATURES)).toThrow(/KNOWN_TOOLS not found/);
   });
 
-  it('reads the real list (today: every tool still without its certificate) and runs before install on EAS', () => {
+  it('reads the real list, where every tool has its certificate, and runs before install on EAS', () => {
     const real = readFileSync('src/wallet/a11yGuard.ts', 'utf8');
     const { KNOWN_TOOLS } = jest.requireActual('@/wallet/a11yGuard') as { KNOWN_TOOLS: Record<string, { sha256: readonly string[] }> };
-    const empty = Object.keys(KNOWN_TOOLS).filter((k) => KNOWN_TOOLS[k].sha256.length === 0);
-    expect(gate.toolsWithoutCertificates(real)).toEqual(empty);
-    expect(empty).toContain('com.google.android.accessibility.reader');
-    expect(() => gate.checkReleaseGate({ EAS_BUILD_PROFILE: 'production' }, real, FEATURES)).toThrow(/releaseGate \(D104\)/);
+    expect(Object.keys(KNOWN_TOOLS).filter((k) => KNOWN_TOOLS[k].sha256.length === 0)).toEqual([]);
+    expect(gate.toolsWithoutCertificates(real)).toEqual([]);
+    expect(() => gate.checkReleaseGate({ EAS_BUILD_PROFILE: 'production' }, real, FEATURES)).not.toThrow();
+    // The same list with one certificate taken away stops the build: the gate reads the entries as they are written.
+    const taken = real.replace(/(com\.google\.android\.marvin\.talkback': \{\s*name: '[^']*',\s*sha256: \[)[^\]]*/, '$1');
+    expect(taken).not.toBe(real);
+    expect(gate.toolsWithoutCertificates(taken)).toEqual(['com.google.android.marvin.talkback']);
     const pkg = JSON.parse(readFileSync('package.json', 'utf8')) as { scripts: Record<string, string> };
     expect(pkg.scripts['eas-build-pre-install']).toBe('node scripts/releaseGate.js');
   });

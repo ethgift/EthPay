@@ -63,8 +63,12 @@ export type KnownTool = { name: string; sha256: readonly string[] };
  * (D45). Adding one needs an app update. An app on the phone's system image is 'system' and needs no entry (TalkBack
  * as most phones come with it). A package on the list signed with any other certificate is 'other'.
  *
- * The certificates: TO FILL before a release, from the tools themselves, installed from the store on a test phone or
- * emulator (never made up). For each package:
+ * The certificates were read on 2026-12-27 from the tools as Play installed them on a test phone (never made up).
+ * Not on the list, because their certificate could not be read from a store's copy: Reading mode
+ * (com.google.android.accessibility.reader: Play does not offer it to the test phone; to be read on a newer one),
+ * Action Blocks (not found on Play any more) and Samsung's two (not on Play; the copy a Samsung phone came with is
+ * 'system').
+ * To add a tool:
  *   adb shell cmd package query-services -a android.accessibilityservice.AccessibilityService   (the packages)
  *   adb shell pm path <package>                                                                (its APK files)
  *   adb pull <the base.apk path>
@@ -76,16 +80,32 @@ export type KnownTool = { name: string; sha256: readonly string[] };
  */
 export const KNOWN_TOOLS: Readonly<Record<string, KnownTool>> = {
   // Android Accessibility Suite: TalkBack, Switch Access, Select to Speak, the accessibility menu.
-  'com.google.android.marvin.talkback': { name: 'Android Accessibility Suite', sha256: [] },
-  'com.google.android.apps.accessibility.voiceaccess': { name: 'Voice Access', sha256: [] },
-  'com.google.audio.hearing.visualization.accessibility.scribe': { name: 'Live Transcribe & Sound Notifications', sha256: [] },
-  'com.google.android.accessibility.soundamplifier': { name: 'Sound Amplifier', sha256: [] },
-  'com.google.android.apps.accessibility.maui.actionblocks': { name: 'Action Blocks', sha256: [] },
-  'com.google.android.apps.accessibility.reveal': { name: 'Lookout', sha256: [] },
-  'com.google.android.accessibility.reader': { name: 'Reading mode', sha256: [] },
-  // Samsung's: as a store update of a phone's own copy, these are 'system'; a Galaxy Store install needs the entry.
-  'com.samsung.android.accessibility.talkback': { name: 'TalkBack (Samsung)', sha256: [] },
-  'com.samsung.accessibility': { name: 'Samsung Accessibility', sha256: [] },
+  'com.google.android.marvin.talkback': {
+    name: 'Android Accessibility Suite',
+    sha256: ['7b5ad55180a48a1f30f35377c0f9e5f911bf942fb4cf83eba255a0ebf580beef'],
+  },
+  'com.google.android.apps.accessibility.voiceaccess': {
+    name: 'Voice Access',
+    sha256: ['7a425040828738d0fc0b93c16f3e4e4ac2aa49026100b2d01aebbc0b557d356e'],
+  },
+  'com.google.audio.hearing.visualization.accessibility.scribe': {
+    name: 'Live Transcribe & Sound Notifications',
+    sha256: [
+      '7b7b72cf5fa8cc5dbaa23cb4dc5081db44106f70245bbb2b65ce25ac2675f4a8',
+      'dfa57c73fa2a6f5906c07c3cf82b14f0f0abe0949dd971df5871dcb58aa032b9',
+    ],
+  },
+  'com.google.android.accessibility.soundamplifier': {
+    name: 'Sound Amplifier',
+    sha256: [
+      '0439c9a2ebf7bb3a3a20ffd844e2cf958bcee612194a4490fc008eec1bf594d9',
+      'f5b0b83828ddeb9170512648940ce12fb4a092fa554301ffb5541d95a1375bd6',
+    ],
+  },
+  'com.google.android.apps.accessibility.reveal': {
+    name: 'Lookout',
+    sha256: ['484215dbfda997aaf9b1e80e788d40896c6d103e9172a80eaac8a2ab7276b3cf'],
+  },
 };
 
 const MAX_LABEL = 30;

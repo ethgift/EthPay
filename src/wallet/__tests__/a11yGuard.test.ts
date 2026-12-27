@@ -67,10 +67,13 @@ describe('classify (D104: a fixed list and the makers\' certificates)', () => {
   });
 
   it('the shipped list: wide, by package, hex certificates only', () => {
-    for (const pkg of ['com.google.android.marvin.talkback', 'com.google.android.apps.accessibility.voiceaccess', 'com.samsung.android.accessibility.talkback']) {
+    for (const pkg of ['com.google.android.marvin.talkback', 'com.google.android.apps.accessibility.voiceaccess', 'com.google.android.apps.accessibility.reveal']) {
       expect(KNOWN_TOOLS).toHaveProperty([pkg]);
     }
-    for (const tool of Object.values(KNOWN_TOOLS)) for (const c of tool.sha256) expect(c).toMatch(/^[0-9a-f]{64}$/);
+    const all = Object.values(KNOWN_TOOLS).flatMap((tool) => tool.sha256);
+    for (const c of all) expect(c).toMatch(/^[0-9a-f]{64}$/);
+    // One maker's key never stands for two tools: a digest pasted into the wrong entry would.
+    expect(new Set(all).size).toBe(all.length);
   });
 });
 
